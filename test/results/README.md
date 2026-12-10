@@ -5,11 +5,15 @@ README and in `docs/scenarios.md`.
 
 | File | Host | Runtime | Result |
 |---|---|---|---|
-| `x86_64-podman-20261210.log` | Rocky Linux 9.8, x86_64, KVM guest, 2 vCPU, 3.6 GiB | Podman 5.8.2, rootless | 32 ok, 0 failed, 374 s |
+| `x86_64-podman-20261210-rerun1.log` | Rocky Linux 9.8, x86_64, KVM guest, 2 vCPU, 3.6 GiB | Podman 5.8.2, rootless | 32 ok, 0 failed, 380 s |
+| `x86_64-podman-20261210-rerun2.log` | same | same | 32 ok, 0 failed, 379 s |
+| `x86_64-podman-20261210-overlapped.log` | same | same | 32 ok, 0 failed, 374 s. Measured while another test job ran on the same machine for about two minutes; its times are not used. See below |
 | `x86_64-podman-20261210-earlier.log` | same | same | 31 ok, 0 failed, 365 s. An earlier run of the same day; see below |
 | `arm64-docker-20261210-run1.log` | macOS 26.5.2, arm64, Docker Desktop | Docker 29.7.2 | 28 ok, 0 failed, 336 s |
 | `arm64-docker-20261210-run2.log` | same | same | 28 ok, 0 failed, 338 s |
 | `arm64-docker-20261210-probes.log` | same | same | three probes that are not part of `scenarios.sh`; see below |
+| `x86_64-docker-20261210-ci.log` | Ubuntu 26.04.1, x86_64, GitHub Actions runner `ubuntu-latest` | Docker 29.4.2 | 28 ok, 0 failed, 343 s |
+| `x86_64-podman-20261210-rerun1-guard.log`, `x86_64-podman-20261210-rerun2-guard.log` | the x86_64 Podman host | | not output of `scenarios.sh`: the record that nothing else ran during the two reruns; see below |
 
 The first lines of each scenario log name what was tested: the weedduet
 version, Python, the host, the runtime and its engine, the image reference,
@@ -20,7 +24,12 @@ the image. The date in a file name is the UTC date of the run.
 
 - The wrapper around each run added a line with the exit status and, on the
   x86_64 host, lines about other jobs on the machine. Those lines are not
-  output of `scenarios.sh` and were removed.
+  output of `scenarios.sh` and were removed. For the two reruns the lines
+  about other jobs are kept in the two `-guard.log` files.
+- `x86_64-docker-20261210-ci.log` is the output of the step "Failure
+  scenarios" in the job log of
+  [workflow run 48620691607](https://github.com/fjvbn2003/weedduet/actions/runs/48620691607),
+  with the time stamp that GitHub puts in front of every line removed.
 - Nothing else. The logs contain no host name, user name or address other
   than the loopback address and the rig's own container network
   (10.99.0.0/24), because `scenarios.sh` and `weedduet version` do not print
@@ -30,15 +39,85 @@ the image. The date in a file name is the UTC date of the run.
 The Podman warnings (`StopSignal SIGTERM failed to stop container wd-b in 30
 seconds, resorting to SIGKILL`) are part of the run and were kept.
 
+## The overlapped x86_64 run
+
+`x86_64-podman-20261210-overlapped.log` was published with 0.1.0 under the
+name `x86_64-podman-20261210.log`, and the x86_64 numbers of 0.1.0 came from
+it. It started at 18:30:28 UTC. Another test job had started on the same
+2-vCPU machine four seconds before and ran until about 18:32:42, which covers
+the set-up, t01, t02 and t03 of this run; t04 began at about that time. The
+check used at the time looked for one kind of job only and did not see this
+one. The run passed all 32 checks. Its times are not used any more. The file
+is unchanged apart from its name.
+
+What it printed, next to the two runs made without overlap:
+
+| | overlapped | rerun 1 | rerun 2 |
+|---|---|---|---|
+| t01 A to B create | 3 ms | 4 ms | 4 ms |
+| t01 B to A create | 4 ms | 3 ms | 3 ms |
+| t01 overwrite | 3 ms | 3 ms | 3 ms |
+| t01 delete | 3 ms | 3 ms | 3 ms |
+| t01 rename | 5 ms | 3 ms | 3 ms |
+| t01 20 MB file, same SHA-256 on B | 332 ms | 317 ms | 314 ms |
+| t02 identical after the link came back | 1060 ms | 1060 ms | 1060 ms |
+| t04 A alone: 200 writes, 20 deletes | 830 ms | 799 ms | 810 ms |
+| t04 B identical after it started | 22654 ms | 22655 ms | 16708 ms |
+| t06 B identical after it started | 38794 ms | 38791 ms | 38812 ms |
+| t06 write on the rebuilt B reaches A | 4 ms | 3 ms | 3 ms |
+| t07 2000 files written | 5994 ms | 6174 ms | 6075 ms |
+| t07 identical on B after the last write | 93 ms | 92 ms | 94 ms |
+| t08 A to B under systemd | 3 ms | 4 ms | 4 ms |
+| t08 B to A under systemd | 3 ms | 4 ms | 4 ms |
+| Whole run | 374 s | 380 s | 379 s |
+
+The first seven rows were printed while the other job was running. In those
+rows the overlapped run differs from a clean run by at most 18 ms (t01 20 MB
+file, same SHA-256 on B), and the two clean runs differ from each other by at
+most 3 ms (t01 20 MB file, same SHA-256 on B). In the rows after that the
+largest difference from a clean run is 5.9 s (t04 B identical after it
+started), and between the two clean runs 5.9 s, in the same row. The whole run
+took 374 s with the overlap and 380 s and 379 s without. The times between the
+printed values (starting the containers, the waits inside the scenarios) are
+not printed, so what the overlap did to them is not known.
+
+## The guard files
+
+`x86_64-podman-20261210-rerun1-guard.log` and
+`x86_64-podman-20261210-rerun2-guard.log` are what the wrapper recorded around
+the two reruns on the x86_64 host. A line with `pre`, `during` or `post` is one
+look at the machine, at the start, every 30 s during the run and at the end:
+the number of other jobs (systemd user units that are not part of the test),
+the number of running containers that are not part of the test, and the load
+average. The `window` line is written after the run from the machine's own
+records for the whole run: how many container events there were, how many of
+them came from something else, and how many jobs something else started. All
+counts of other jobs, containers and events are 0 in both files.
+
+The first line of each file is a checksum of the tested files as they were on
+the machine (the `sha256sum` of the sorted `sha256sum` list of all files; it
+is the same value for a checkout of the commit tagged `v0.1.0`) and the free
+disk space.
+
+One more attempt at the second rerun passed all 32 checks, but another job
+started on the machine about a minute before it ended. The same check reported
+it, the attempt was discarded, and its log is not included.
+
 ## The earlier x86_64 run
 
-`x86_64-podman-20261210-earlier.log` is a run that started nine minutes before the
-one in the first row (18:21 against 18:30 UTC), with nothing else running on the machine either. The code
+`x86_64-podman-20261210-earlier.log` is a run that started at 18:21 UTC, nine
+minutes before the overlapped one. Nothing else was running on the machine:
+the job before it had ended four seconds earlier, and the machine's records of
+container events and started jobs show nothing from another job between its
+start and its end (looked up afterwards, together with the reruns). The code
 differed in one place: `down` did not yet remove the anonymous volume of the
 sync container, and t06 did not yet check `down`, so it has 31 checks instead
-of 32. It is kept because its t06 time differs from the later run (45.9 s
-against 38.8 s to refill the empty node), which says something about how much
-one run can differ from the next.
+of 32. It is kept because its t06 time differs from the later runs: 45.9 s to
+refill the empty node against 38.8 s (both runs) in the two reruns. Whether
+that comes from the change to t06 or from one run differing from the next was
+not investigated. Its other printed times differ from the reruns by at most
+5.9 s (t04 B identical after it started); the two reruns differ from each
+other by at most 5.9 s, in the same row.
 
 ## The probes file
 

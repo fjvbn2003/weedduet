@@ -44,7 +44,7 @@ waits for the second copy.
 
 | Situation | What is lost | Measured? |
 |---|---|---|
-| A node is destroyed right after it acknowledged a write | every write the other node had not pulled yet | The delay until the other node has a small file was 3 to 5 ms (x86_64, Podman) and 14 to 16 ms (arm64, Docker); for a 20 MB file 0.33 s and 0.6 to 0.7 s. How many writes are really lost when a node is killed under load: not measured. |
+| A node is destroyed right after it acknowledged a write | every write the other node had not pulled yet | The delay until the other node has a small file was 3 to 4 ms (x86_64, Podman) and 14 to 16 ms (arm64, Docker); for a 20 MB file 0.31 to 0.32 s and 0.6 to 0.7 s. How many writes are really lost when a node is killed under load: not measured. |
 | The link is down and a node is destroyed before the link returns | everything written on that node since the link went down | Follows from the design. Not a measured scenario. |
 | Both sides change the same path while they cannot reach each other | the earlier write. The later modification time wins on both sides and no copy of the loser is kept | t03 |
 | One side deletes a file, the other side updates it | the delete. After `repair` the file is back on both sides | t03 |
@@ -87,18 +87,31 @@ real servers ([what was measured and what was not](docs/scenarios.md)).
 
 | Environment | Date (UTC) | weedduet | Runtime | SeaweedFS image | Result | Log |
 |---|---|---|---|---|---|---|
-| Rocky Linux 9.8, x86_64, kernel 5.14.0-687.10.1.el9_8. One KVM guest, 2 vCPU, 3.6 GiB | 2026-12-10 | 0.1.0 | Podman 5.8.2, rootless | `chrislusf/seaweedfs:3.85` (`30GB 3.85 7d7e06681`, linux/amd64), image id `sha256:44f6b5f27b1a…51d1` | 32 of 32 checks, t01 to t09, 374 s | [x86_64-podman](test/results/x86_64-podman-20261210.log) |
+| Rocky Linux 9.8, x86_64, kernel 5.14.0-687.10.1.el9_8. One KVM guest, 2 vCPU, 3.6 GiB | 2026-12-10 | 0.1.0 | Podman 5.8.2, rootless | `chrislusf/seaweedfs:3.85` (`30GB 3.85 7d7e06681`, linux/amd64), image id `sha256:44f6b5f27b1a…51d1` | 32 of 32 checks twice, t01 to t09, 380 s and 379 s | [run 1](test/results/x86_64-podman-20261210-rerun1.log), [run 2](test/results/x86_64-podman-20261210-rerun2.log) |
 | macOS 26.5.2, arm64. Docker Desktop (Linux VM, kernel 7.0.12, 10 CPU, 7.7 GiB) | 2026-12-10 | 0.1.0 | Docker 29.7.2 | `chrislusf/seaweedfs:3.85` (`30GB 3.85 7d7e06681`, linux/arm64), index digest `sha256:49312939c00c…296a` | 28 of 28 checks twice, 336 s and 338 s. t08 skips itself (Quadlet is a Podman feature) | [run 1](test/results/arm64-docker-20261210-run1.log), [run 2](test/results/arm64-docker-20261210-run2.log) |
+| Ubuntu 26.04.1, x86_64, kernel 7.0.0-1024-azure. GitHub Actions runner `ubuntu-latest` (image `ubuntu-26.04` 20261207.23.1) | 2026-12-10 | 0.1.0 | Docker 29.4.2 | `chrislusf/seaweedfs:3.85` (`30GB 3.85 7d7e06681`, linux/amd64), index digest `sha256:49312939c00c…296a` | 28 of 28 checks, 343 s, and the lint job. t08 skips itself | [CI run](test/results/x86_64-docker-20261210-ci.log) |
 
-Each log starts with the full versions and digests. The x86_64 image id is the
-config digest of the registry's linux/amd64 image of that tag, and the arm64
-digest is the registry's digest of the tag (both checked against Docker Hub on
-2026-12-11). The image ids of the two runtimes are not comparable with each
-other; see [design notes](docs/design.md#bundle-and-load).
+Each log starts with the full versions and digests. The Podman host's image
+id is the config digest of the registry's linux/amd64 image of that tag, and
+the arm64 digest is the registry's digest of the tag (both checked against
+Docker Hub on 2026-12-11). The CI runner printed the same digest as the arm64
+host when it pulled the tag. The image ids of the two runtimes are not
+comparable with each other; see [design notes](docs/design.md#bundle-and-load).
 
-The GitHub Actions workflow in this repository was written before the
-repository was published, so nothing in this table comes from it. The badge
-above shows what it does now.
+The x86_64 Podman numbers were measured again after 0.1.0 was published. The
+run they first came from shared the 2-vCPU machine with another test job for
+about its first two minutes, and the check used at the time did not notice.
+It passed all 32 checks, but its times are no longer used. The two runs in
+the table were made with nothing else running on the machine, checked at the
+start, every 30 s during the run and at the end. What differed is in
+[test/results/README.md](test/results/README.md).
+
+The last row is the first run of the GitHub Actions workflow in this
+repository ([run 48620691607](https://github.com/fjvbn2003/weedduet/actions/runs/48620691607),
+the push of 0.1.0): the lint job passed and the scenarios job passed 28 of 28
+checks. It is one run on a shared runner whose CPU count and memory the log
+does not print, so its times are in its log and not in the tables below. The
+badge above shows what the workflow does now.
 
 Released under the [MIT No Attribution](LICENSE) license.
 
@@ -244,21 +257,21 @@ conflict. They look the same. `repair` therefore
 
 ## Failure scenarios
 
-`test/scenarios.sh`, nine scenarios. The x86_64 column is one run, the arm64
-column gives both runs where they differ. Full output:
+`test/scenarios.sh`, nine scenarios. Each column is two runs and gives both
+values where they differ. Full output:
 [test/results/](test/results/); hosts and caveats:
 [docs/scenarios.md](docs/scenarios.md).
 
 | Scenario | x86_64, Podman 5.8.2 | arm64, Docker 29.7.2 |
 |---|---|---|
-| t01 Normal operation: create, overwrite, delete, rename reach the other node | 3 to 5 ms | 14 to 16 ms |
-| t01 A 20 MB file has the same SHA-256 on the other node | after 0.33 s | after 0.6 s and 0.7 s |
-| t02 Link cut, 50 different files written on each side | both sides kept accepting writes; identical 1.1 s after the link came back | both sides kept accepting writes; identical 25.7 s and 24.6 s after the link came back |
+| t01 Normal operation: create, overwrite, delete, rename reach the other node | 3 to 4 ms | 14 to 16 ms |
+| t01 A 20 MB file has the same SHA-256 on the other node | after 0.32 s and 0.31 s | after 0.6 s and 0.7 s |
+| t02 Link cut, 50 different files written on each side | both sides kept accepting writes; identical 1.1 s (both runs) after the link came back | both sides kept accepting writes; identical 25.7 s and 24.6 s after the link came back |
 | t03 Link cut, both sides change the same paths | as in the table above; `repair` leaves only the file-versus-directory path | same |
-| t04 Node B stopped, A takes 200 writes and 20 deletes alone | A needed 0.8 s; B identical 22.7 s after it was started again | A needed 2.7 s and 2.6 s; B identical 26.9 s and 26.8 s after it was started again |
+| t04 Node B stopped, A takes 200 writes and 20 deletes alone | A needed 0.8 s; B identical 22.7 s and 16.7 s after it was started again | A needed 2.7 s and 2.6 s; B identical 26.9 s and 26.8 s after it was started again |
 | t05 The sync process killed in the middle of 300 writes | identical after it restarted | identical after it restarted |
 | t06 Node B loses its disk and starts empty | `down` removed the containers and kept the data; then 586 files copied back, identical after 38.8 s; writes on the rebuilt B reach A | same; identical after 39.2 s and 39.5 s |
-| t07 2000 small files written to A (8 writers) | written in 6.0 s, identical on B 0.1 s after the last write | written in 7.7 s and 6.7 s, identical on B 0.3 s after the last write |
+| t07 2000 small files written to A (8 writers) | written in 6.2 s and 6.1 s, identical on B 0.1 s after the last write | written in 7.7 s and 6.7 s, identical on B 0.3 s after the last write |
 | t08 Node B run by systemd from the generated Quadlet units | both directions replicate, trees identical | skipped: Quadlet is a Podman feature |
 | t09 `bundle`, `load`, and `load` of a changed tar | 119 MB tar; checksums verified; changed tar refused | 49 MB tar; checksums verified; changed tar refused |
 
@@ -279,13 +292,14 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 - **Deleted files can come back.** A delete on one side against an update on
   the other ends with the file present on both (after `repair`).
 - **The other node's copy lags.** Milliseconds in normal operation. After a
-  reconnect it took between 0.3 s and 25.7 s in the tests until both sides
+  reconnect it took between 0.3 s and 26.4 s in the tests until both sides
   were identical again.
 - **Not measured yet:** two real machines with a real network between them,
   SeaweedFS newer than 3.85, the S3 API during the scenarios, files with TTL,
   SeaweedFS with `security.toml`, clock skew, trees larger than a few thousand
   files, files larger than 20 MB, rootless Docker, Podman on arm64, Docker on
-  x86_64, a bundle made with one runtime and loaded with the other.
+  x86_64 outside the CI runner, a bundle made with one runtime and loaded with
+  the other.
 - **No authentication by default.** See [SECURITY.md](SECURITY.md) before
   exposing any port.
 - With Podman, `weed server` did not stop within 30 s of SIGTERM in these

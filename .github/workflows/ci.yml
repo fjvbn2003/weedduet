@@ -1,8 +1,11 @@
 name: CI
 
-# This workflow was written before the repository was published and had not
-# run at that time. What did run, by hand, is test/scenarios.sh with Docker on
-# arm64 and with rootless Podman on x86_64; the logs are in test/results/.
+# This workflow was written before the repository was published. Its first
+# run was the push of 0.1.0 (run 48620691607, 2026-12-10 UTC): lint passed and
+# the scenarios job ended with 28 ok, 0 failed after 343 s, with Docker 29.4.2
+# on the ubuntu-latest runner. The output of that job is
+# test/results/x86_64-docker-20261210-ci.log. The runs made by hand, with
+# Docker on arm64 and with rootless Podman on x86_64, are in test/results/ too.
 
 on:
   push:

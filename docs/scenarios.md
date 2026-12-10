@@ -7,19 +7,23 @@ run of `test/scenarios.sh`; what was removed from them is listed in
 
 ## Test hosts
 
-| | x86_64, Podman | arm64, Docker |
-|---|---|---|
-| Machine | one KVM virtual machine, 2 vCPU, 3.6 GiB RAM | one Mac (Apple silicon); containers run in the Docker Desktop Linux VM, 10 CPU, 7.7 GiB RAM |
-| OS | Rocky Linux 9.8, kernel 5.14.0-687.10.1.el9_8, SELinux enforcing | macOS 26.5.2; the VM runs kernel 7.0.12-linuxkit |
-| Runtime | Podman 5.8.2, rootless | Docker 29.7.2 (Docker Desktop) |
-| Python | 3.9.25 | 3.9.6 |
-| SeaweedFS | `chrislusf/seaweedfs:3.85`, `30GB 3.85 7d7e06681 linux amd64` | `chrislusf/seaweedfs:3.85`, `30GB 3.85 7d7e06681 linux arm64` |
-| Image | id `sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1` (loaded from a tar) | digest `sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a` (pulled) |
-| Runs | one, 2026-12-10 (UTC) | two, 2026-12-10 (UTC) |
-| Result | 32 ok, 0 failed, 374 s | 28 ok, 0 failed, 336 s and 338 s |
+| | x86_64, Podman | arm64, Docker | x86_64, Docker (GitHub Actions) |
+|---|---|---|---|
+| Machine | one KVM virtual machine, 2 vCPU, 3.6 GiB RAM | one Mac (Apple silicon); containers run in the Docker Desktop Linux VM, 10 CPU, 7.7 GiB RAM | GitHub-hosted runner `ubuntu-latest` (image `ubuntu-26.04`, version 20261207.23.1); the log does not print CPU count or memory |
+| OS | Rocky Linux 9.8, kernel 5.14.0-687.10.1.el9_8, SELinux enforcing | macOS 26.5.2; the VM runs kernel 7.0.12-linuxkit | Ubuntu 26.04.1 LTS, kernel 7.0.0-1024-azure |
+| Runtime | Podman 5.8.2, rootless | Docker 29.7.2 (Docker Desktop) | Docker 29.4.2, build 055a478 |
+| Python | 3.9.25 | 3.9.6 | 3.14.4 |
+| SeaweedFS | `chrislusf/seaweedfs:3.85`, `30GB 3.85 7d7e06681 linux amd64` | `chrislusf/seaweedfs:3.85`, `30GB 3.85 7d7e06681 linux arm64` | `chrislusf/seaweedfs:3.85`, `30GB 3.85 7d7e06681 linux amd64` |
+| Image | id `sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1` (loaded from a tar) | digest `sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a` (pulled) | digest `sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a` (pulled) |
+| Runs | two, 2026-12-10 (UTC) | two, 2026-12-10 (UTC) | one, 2026-12-10 (UTC), the first run of the workflow ([run 48620691607](https://github.com/fjvbn2003/weedduet/actions/runs/48620691607)) |
+| Result | 32 ok, 0 failed, 380 s and 379 s | 28 ok, 0 failed, 336 s and 338 s | 28 ok, 0 failed, 343 s |
 
-In both cases the two nodes are containers on that one host, each on its own
-network, joined by a third network that the tests disconnect to cut the link.
+In all three cases the two nodes are containers on that one host, each on its
+own network, joined by a third network that the tests disconnect to cut the
+link. The first two columns are runs made by hand. The third is the CI
+workflow: one run on a shared runner of unknown size, so its times are in its
+log (`test/results/x86_64-docker-20261210-ci.log`) and not in the results
+table below. Its lint job passed as well.
 
 Read the times with this in mind:
 
@@ -27,15 +31,29 @@ Read the times with this in mind:
   two nodes compete for the same CPUs and the same disk.
 - On the arm64 host, containers that have nothing to do with the test were
   running in the same Docker VM during both runs. Their load was not recorded.
-- On the x86_64 host nothing else ran on the machine during the run used
-  here (checked at its start and at its end). A run that started nine minutes earlier, also
-  with nothing else running and with the code as it was before t06 checked
-  `down`, needed 45.9 s in t06 where this one needed 38.8 s; its other times
-  were within 0.1 s of this run's. Its log is
-  `test/results/x86_64-podman-20261210-earlier.log`. One run is one sample.
-- Two more runs on the x86_64 host that day passed every check while another
-  job was running on the same 2-vCPU machine. Their times are not used and
-  their logs are not included.
+- On the x86_64 host nothing else ran on the machine during the two runs used
+  here. That was checked at the start of each run, every 30 s while it ran and
+  at its end, and after the run against the machine's own records of container
+  events and started jobs for the whole run. The records are the two
+  `-guard.log` files in `test/results/`.
+- The x86_64 numbers published with 0.1.0 came from a run that shared the
+  machine with another test job for about its first two minutes (set-up, t01,
+  t02 and t03). The check used then looked for one kind of job only. That run
+  passed all 32 checks, its log is kept as
+  `test/results/x86_64-podman-20261210-overlapped.log`, and its times are not
+  used. In the seven values it printed during the overlap it differs from the
+  two runs used here by at most 18 ms; the whole run took 374 s against 380 s
+  and 379 s. The comparison is in `test/results/README.md`.
+- An earlier run of that day, also with nothing else running and with the code
+  as it was before t06 checked `down`, needed 45.9 s in t06 where the runs
+  used here needed 38.8 s (both runs). Whether that difference comes from the
+  change or from chance was not investigated. Its log is
+  `test/results/x86_64-podman-20261210-earlier.log`. The two runs used here
+  differ from each other by at most 5.9 s (t04 B identical after it started).
+  One run is one sample.
+- Three more runs on the x86_64 host that day passed every check while another
+  job was running, or had just started, on the same 2-vCPU machine. Their
+  times are not used and their logs are not included.
 - The hosts differ in almost everything (CPU, runtime, kernel, file system
   under the volumes), so the two columns are two measurements, not a
   comparison of Podman with Docker.
@@ -53,12 +71,14 @@ digest of the tag itself.
 - Trees larger than a few thousand files, files larger than 20 MB.
 - Clock skew between the nodes.
 - How many acknowledged writes are lost when a node is killed under load.
-- Rootless Docker, Podman on arm64, Docker on x86_64, Podman on macOS.
+- Rootless Docker, Podman on arm64, Podman on macOS. Docker on x86_64 was
+  only run by the CI workflow, not by hand.
 - A bundle made with one runtime and loaded with the other, or made for a
   CPU architecture other than the host's.
 - A reboot of a node (containers started by systemd or by the Docker daemon).
-- The GitHub Actions workflow: it was written before the repository was
-  published and had not run when this file was written.
+- How large the GitHub Actions runner was: its log does not print the CPU
+  count or the memory, so the times of that run cannot be put next to the
+  others.
 
 ## The scenarios
 
@@ -78,25 +98,25 @@ That is 32 checks with Podman on Linux and 28 where t08 skips itself.
 
 ## Results
 
-| | x86_64, Podman | arm64, Docker run 1 | arm64, Docker run 2 |
-|---|---|---|---|
-| t01 A to B create | 3 ms | 16 ms | 15 ms |
-| t01 B to A create | 4 ms | 15 ms | 15 ms |
-| t01 overwrite | 3 ms | 15 ms | 15 ms |
-| t01 delete | 3 ms | 14 ms | 15 ms |
-| t01 rename | 5 ms | 15 ms | 15 ms |
-| t01 20 MB file, same SHA-256 on B | 332 ms | 629 ms | 716 ms |
-| t02 identical after the link came back | 1060 ms | 25665 ms | 24576 ms |
-| t04 A alone: 200 writes, 20 deletes | 830 ms | 2694 ms | 2646 ms |
-| t04 B identical after it started | 22654 ms | 26875 ms | 26751 ms |
-| t06 files copied to the empty B | 586 | 586 | 586 |
-| t06 B identical after it started | 38794 ms | 39195 ms | 39546 ms |
-| t06 write on the rebuilt B reaches A | 4 ms | 14 ms | 17 ms |
-| t07 2000 files written | 5994 ms | 7674 ms | 6733 ms |
-| t07 identical on B after the last write | 93 ms | 327 ms | 293 ms |
-| t08 A to B, B to A under systemd | 3 ms, 3 ms | skipped | skipped |
-| t09 image tar | 119 MB | 49 MB | 49 MB |
-| Whole run | 374 s | 336 s | 338 s |
+| | x86_64, Podman run 1 | x86_64, Podman run 2 | arm64, Docker run 1 | arm64, Docker run 2 |
+|---|---|---|---|---|
+| t01 A to B create | 4 ms | 4 ms | 16 ms | 15 ms |
+| t01 B to A create | 3 ms | 3 ms | 15 ms | 15 ms |
+| t01 overwrite | 3 ms | 3 ms | 15 ms | 15 ms |
+| t01 delete | 3 ms | 3 ms | 14 ms | 15 ms |
+| t01 rename | 3 ms | 3 ms | 15 ms | 15 ms |
+| t01 20 MB file, same SHA-256 on B | 317 ms | 314 ms | 629 ms | 716 ms |
+| t02 identical after the link came back | 1060 ms | 1060 ms | 25665 ms | 24576 ms |
+| t04 A alone: 200 writes, 20 deletes | 799 ms | 810 ms | 2694 ms | 2646 ms |
+| t04 B identical after it started | 22655 ms | 16708 ms | 26875 ms | 26751 ms |
+| t06 files copied to the empty B | 586 | 586 | 586 | 586 |
+| t06 B identical after it started | 38791 ms | 38812 ms | 39195 ms | 39546 ms |
+| t06 write on the rebuilt B reaches A | 3 ms | 3 ms | 14 ms | 17 ms |
+| t07 2000 files written | 6174 ms | 6075 ms | 7674 ms | 6733 ms |
+| t07 identical on B after the last write | 92 ms | 94 ms | 327 ms | 293 ms |
+| t08 A to B, B to A under systemd | 4 ms, 4 ms | 4 ms, 4 ms | skipped | skipped |
+| t09 image tar | 119 MB | 119 MB | 49 MB | 49 MB |
+| Whole run | 380 s | 379 s | 336 s | 338 s |
 
 The outcome of every conflict case in t03 was the same in all runs; it is the
 table "What happens when both sides change the same path" in the README.
@@ -125,7 +145,7 @@ delay itself.
   gone.** In t02 the link stays down while 100 files are written and `status` and
   `verify` run once (the script does not print how long that is). The Docker
   host needed 25.7 s and 24.6 s to be identical again, the Podman host
-  1.1 s. A probe on the Docker host with five files per side gave:
+  1.1 s (both runs). A probe on the Docker host with five files per side gave:
 
   | Link down for | Identical after the link came back |
   |---|---|
