@@ -1,0 +1,771 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
+"""weedduet: SeaweedFS on two servers, no quorum, no shared volume.
+
+Each server runs its own complete single-node SeaweedFS (master, volume, filer,
+S3) and pulls the other server's changes with `weed filer.sync`. weedduet starts
+the containers, checks that replication works in both directions, compares the
+two file trees, and repairs the differences a partition can leave behind.
+
+Python 3.6+ standard library only.
+"""
+import argparse
+import base64
+import concurrent.futures
+import hashlib
+import http.client
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+VERSION = "0.1.0"
+DEFAULT_IMAGE = "docker.io/chrislusf/seaweedfs:3.85"
+MODE_DIR = 1 << 31
+# Paths that are local to one node and must not be compared or repaired.
+LOCAL_PREFIXES = ("/topics/.system/", "/.weedduet/")
+CANARY_DIR = "/.weedduet/canary"
+TICK_DIR = "/.weedduet/tick"
+
+
+def die(msg, code=2):
+    print("weedduet: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def norm_url(u):
+    if not u:
+        return u
+    if "://" not in u:
+        u = "http://" + u
+    return u.rstrip("/")
+
+
+def urls(args):
+    a = norm_url(args.a or os.environ.get("WEEDDUET_A_URL"))
+    b = norm_url(args.b or os.environ.get("WEEDDUET_B_URL"))
+    if not a or not b:
+        die("set WEEDDUET_A_URL and WEEDDUET_B_URL (filer addresses, e.g. http://node-a:8888) or pass --a/--b")
+    return a, b
+
+
+def qpath(path):
+    return urllib.parse.quote(path, safe="/")
+
+
+def call(method, url, data=None, headers=None, timeout=30):
+    """Return (status, body bytes). Network errors raise OSError."""
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def list_dir(base, path, timeout=30):
+    """All entries directly under a directory, following pagination."""
+    out, last = [], ""
+    d = path if path.endswith("/") else path + "/"
+    while True:
+        url = "%s%s?limit=1000&lastFileName=%s" % (base, qpath(d), urllib.parse.quote(last, safe=""))
+        st, body = call("GET", url, headers={"Accept": "application/json"}, timeout=timeout)
+        if st == 404:
+            return out
+        if st != 200:
+            raise OSError("list %s%s: HTTP %s" % (base, d, st))
+        doc = json.loads(body.decode("utf-8"))
+        entries = doc.get("Entries") or []
+        out.extend(entries)
+        if not doc.get("ShouldDisplayLoadMore") or not entries:
+            return out
+        last = doc.get("LastFileName") or entries[-1]["FullPath"].rsplit("/", 1)[-1]
+
+
+def entry_sig(e):
+    """A content signature that is the same on both nodes for the same bytes."""
+    if e.get("Md5"):
+        return "md5:" + base64.b64decode(e["Md5"]).hex()
+    chunks = sorted(e.get("chunks") or [], key=lambda c: c.get("offset", 0))
+    if chunks:
+        return "chunks:" + ",".join("%s@%s" % (c.get("e_tag", ""), c.get("offset", 0)) for c in chunks)
+    if e.get("Content"):
+        return "inline:" + e["Content"]
+    return "empty"
+
+
+def is_local(path):
+    p = path + "/"
+    return any(p.startswith(x) for x in LOCAL_PREFIXES)
+
+
+def walk(base, root, workers=8):
+    """Map of path -> (kind, size, signature, mtime) for everything under root."""
+    tree = {}
+    pending = [root.rstrip("/") or "/"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        while pending:
+            batch, pending = pending, []
+            for entries in pool.map(lambda d: list_dir(base, d), batch):
+                for e in entries:
+                    p = e["FullPath"]
+                    if is_local(p):
+                        continue
+                    if e.get("Mode", 0) & MODE_DIR:
+                        tree[p] = ("dir", 0, "", e.get("Mtime", ""))
+                        pending.append(p)
+                    else:
+                        tree[p] = ("file", e.get("FileSize", 0), entry_sig(e), e.get("Mtime", ""))
+    return tree
+
+
+def diff_trees(ta, tb):
+    only_a = sorted(p for p in ta if p not in tb)
+    only_b = sorted(p for p in tb if p not in ta)
+    kind, differ = [], []
+    for p in sorted(set(ta) & set(tb)):
+        x, y = ta[p], tb[p]
+        if x[0] != y[0]:
+            kind.append(p)
+        elif x[0] == "file" and (x[1], x[2]) != (y[1], y[2]):
+            differ.append(p)
+    return only_a, only_b, kind, differ
+
+
+def compare(a, b, root):
+    ta, tb = walk(a, root), walk(b, root)
+    return ta, tb, diff_trees(ta, tb)
+
+
+def compare_wait(a, b, root, wait):
+    """Compare until the trees match or `wait` seconds pass (replication may be catching up)."""
+    deadline = time.time() + wait
+    while True:
+        ta, tb, d = compare(a, b, root)
+        if not any(d) or time.time() >= deadline:
+            return ta, tb, d
+        time.sleep(1)
+
+
+def cmd_verify(args):
+    a, b = urls(args)
+    try:
+        ta, tb, (only_a, only_b, kind, differ) = compare_wait(a, b, args.path, args.wait)
+    except OSError as e:
+        die("cannot read a filer: %s" % e)
+    files_a = sum(1 for v in ta.values() if v[0] == "file")
+    files_b = sum(1 for v in tb.values() if v[0] == "file")
+    if args.json:
+        print(json.dumps({"files_a": files_a, "files_b": files_b, "only_a": only_a, "only_b": only_b,
+                          "kind_mismatch": kind, "content_differs": differ}))
+    else:
+        print("A %s: %d files   B %s: %d files" % (a, files_a, b, files_b))
+        for label, items in (("only on A", only_a), ("only on B", only_b),
+                             ("file on one side, directory on the other", kind)):
+            for p in items[:args.limit]:
+                print("  %-16s %s" % (label, p) if len(label) < 17 else "  %s: %s" % (label, p))
+            if len(items) > args.limit:
+                print("  ... and %d more %s" % (len(items) - args.limit, label))
+        for p in differ[:args.limit]:
+            print("  content differs  %s   A mtime %s  B mtime %s" % (p, ta[p][3], tb[p][3]))
+        if len(differ) > args.limit:
+            print("  ... and %d more with different content" % (len(differ) - args.limit))
+    n = len(only_a) + len(only_b) + len(kind) + len(differ)
+    if n:
+        if not args.json:
+            print("DIFFERENT: %d paths (only on A %d, only on B %d, kind %d, content %d). "
+                  "Run `weedduet repair --dry-run` to see what a repair would do."
+                  % (n, len(only_a), len(only_b), len(kind), len(differ)))
+        return 1
+    if not args.json:
+        print("IDENTICAL")
+    return 0
+
+
+def copy_file(src, dst, path, timeout=300):
+    """Copy one file from one filer to the other through the filer HTTP API."""
+    with tempfile.TemporaryFile() as tmp:
+        req = urllib.request.Request(src + qpath(path))
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ctype = r.headers.get("Content-Type") or "application/octet-stream"
+            while True:
+                buf = r.read(1 << 20)
+                if not buf:
+                    break
+                tmp.write(buf)
+        size = tmp.tell()
+        tmp.seek(0)
+        u = urllib.parse.urlsplit(dst)
+        cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+        conn = cls(u.netloc, timeout=timeout)
+        try:
+            conn.request("PUT", qpath(path), body=tmp, headers={"Content-Length": str(size), "Content-Type": ctype})
+            st = conn.getresponse()
+            st.read()
+            if st.status not in (200, 201, 204):
+                raise OSError("PUT %s%s: HTTP %s" % (dst, path, st.status))
+        finally:
+            conn.close()
+
+
+def make_dir(dst, path):
+    st, _ = call("POST", dst + qpath(path) + "/", data=b"")
+    if st not in (200, 201, 204):
+        raise OSError("mkdir %s%s: HTTP %s" % (dst, path, st))
+
+
+def cmd_repair(args):
+    """Make both trees equal without deleting anything.
+
+    - A path that exists on one side only is copied to the other side.
+    - Different content: the newer modification time wins; on a tie, the larger
+      content signature wins, so both operators get the same answer.
+    - File on one side and directory on the other: reported, never touched.
+    """
+    a, b = urls(args)
+    try:
+        # A delete that has not arrived yet looks exactly like a missing file, and
+        # copying it back would undo the delete. So: replication must be working,
+        # and a path is repaired only if it differs the same way twice in a row.
+        if not args.force:
+            for label, src, dst in (("A -> B", a, b), ("B -> A", b, a)):
+                if canary(src, dst, 15) is None:
+                    die("replication %s is not working. Repairing now could bring back files whose "
+                        "delete has not arrived yet. Fix replication first (weedduet status), or pass --force." % label)
+        ta, tb, first = compare_wait(a, b, args.path, args.wait)
+        if any(first):
+            time.sleep(args.settle)
+            ta2, tb2, second = compare(a, b, args.path)
+            same = lambda p: ta.get(p) == ta2.get(p) and tb.get(p) == tb2.get(p)
+            only_a, only_b, kind, differ = [[p for p in x if p in y and same(p)] for x, y in zip(first, second)]
+        else:
+            only_a, only_b, kind, differ = first
+    except OSError as e:
+        die("cannot read a filer: %s" % e)
+    plan = []  # (source url, target url, path, kind, reason)
+    for p in only_a:
+        plan.append((a, b, p, ta[p][0], "only on A"))
+    for p in only_b:
+        plan.append((b, a, p, tb[p][0], "only on B"))
+    for p in differ:
+        x, y = ta[p], tb[p]
+        if args.prefer == "a":
+            a_wins, why = True, "--prefer a"
+        elif args.prefer == "b":
+            a_wins, why = False, "--prefer b"
+        elif x[3] != y[3]:
+            a_wins, why = x[3] > y[3], "newer mtime"
+        else:
+            a_wins, why = x[2] > y[2], "same mtime, larger signature"
+        plan.append((a, b, p, "file", "A wins: " + why) if a_wins else (b, a, p, "file", "B wins: " + why))
+    for p in kind:
+        print("SKIP  %s: file on one side, directory on the other; fix this one by hand" % p)
+    # nothing below such a path can be copied until the operator has decided which kind it is
+    under = [t for t in plan if any(t[2].startswith(k + "/") for k in kind)]
+    for t in under:
+        print("SKIP  %s: it is below %s" % (t[2], next(k for k in kind if t[2].startswith(k + "/"))))
+    plan = [t for t in plan if t not in under]
+    if not plan:
+        print("nothing to repair" if not kind else "nothing weedduet can repair")
+        return 1 if kind else 0
+    plan.sort(key=lambda t: (t[2].count("/"), t[2]))  # parents before children
+    failed = 0
+    for src, dst, p, k, reason in plan:
+        arrow = "A -> B" if src == a else "B -> A"
+        if args.dry_run:
+            print("would copy %s  %s  (%s)" % (arrow, p, reason))
+            continue
+        try:
+            if k == "dir":
+                make_dir(dst, p)
+            else:
+                copy_file(src, dst, p)
+            print("copied %s  %s  (%s)" % (arrow, p, reason))
+        except (OSError, http.client.HTTPException) as e:
+            failed += 1
+            print("FAILED %s  %s: %s" % (arrow, p, e))
+    if args.dry_run:
+        print("%d paths would be copied; nothing was changed" % len(plan))
+        return 1
+    print("%d copied, %d failed. Run `weedduet verify --wait 60` to confirm." % (len(plan) - failed, failed))
+    return 1 if failed or kind else 0
+
+
+def canary(src, dst, timeout):
+    """Write a marker on src and time how long it takes to appear on dst."""
+    name = "%s/%s" % (CANARY_DIR, uuid.uuid4().hex)
+    body = uuid.uuid4().hex.encode()
+    t0 = time.time()
+    st, _ = call("PUT", src + name, data=body, timeout=10)
+    if st not in (200, 201):
+        raise OSError("write marker: HTTP %s" % st)
+    try:
+        while time.time() - t0 < timeout:
+            st, got = call("GET", dst + name, timeout=10)
+            if st == 200 and got == body:
+                return time.time() - t0
+            time.sleep(0.05)
+        return None
+    finally:
+        try:
+            call("DELETE", src + name, timeout=10)
+        except OSError:
+            pass
+
+
+def cmd_status(args):
+    a, b = urls(args)
+    up = {}
+    for label, u in (("A", a), ("B", b)):
+        try:
+            st, body = call("GET", u + "/?limit=1", headers={"Accept": "application/json"}, timeout=5)
+            ver = json.loads(body.decode()).get("Version", "?") if st == 200 else "HTTP %s" % st
+            up[label] = st == 200
+            print("%s %-28s %s" % (label, u, "up, SeaweedFS " + ver if st == 200 else "DOWN (%s)" % ver))
+        except (OSError, ValueError) as e:
+            up[label] = False
+            print("%s %-28s DOWN (%s)" % (label, u, e))
+    ok = all(up.values())
+    if ok:
+        for label, src, dst in (("A -> B", a, b), ("B -> A", b, a)):
+            try:
+                t = canary(src, dst, args.timeout)
+            except OSError as e:
+                t = None
+                print("replication %s: FAILED (%s)" % (label, e))
+                ok = False
+                continue
+            if t is None:
+                ok = False
+                print("replication %s: NOT ARRIVING (waited %ss)" % (label, args.timeout))
+            else:
+                print("replication %s: ok, %.0f ms" % (label, t * 1000))
+    else:
+        print("replication: not checked, a node is down. The node that is up keeps serving reads and writes.")
+    print("HEALTHY" if ok else "DEGRADED")
+    return 0 if ok else 1
+
+
+# ---- containers ----------------------------------------------------------
+
+def peer_addr(peer):
+    return peer if ":" in peer else peer + ":8888"
+
+
+def server_args(args):
+    out = ["server", "-dir=/data", "-ip=" + args.ip, "-ip.bind=0.0.0.0", "-filer", "-s3",
+           "-volume.max=" + str(args.volume_max), "-master.volumeSizeLimitMB=" + str(args.volume_size_limit_mb)]
+    return out + list(args.server_arg or [])
+
+
+def sync_args(args):
+    # This node pulls the peer's changes. Chunks go through the two filers
+    # (-a.filerProxy, -b.filerProxy), so only the filer ports cross the link.
+    out = ["filer.sync", "-a", peer_addr(args.peer), "-b", "localhost:8888", "-isActivePassive",
+           "-a.filerProxy", "-b.filerProxy"]
+    return out + list(args.sync_arg or [])
+
+
+def node_id(args):
+    nid = args.node_id or socket.gethostname().split(".")[0]
+    if not nid or any(not (c.isalnum() or c in "-_") for c in nid):
+        die("--node-id must be letters, digits, '-' or '_' (got %r)" % nid)
+    return nid
+
+
+def sync_script(args, fmt="%s"):
+    """Shell line for the sync container: a heartbeat writer plus `weed filer.sync`.
+
+    Why the heartbeat: with SeaweedFS 3.85, a sync that reconnects and asks for
+    older changes gets nothing until the next change happens on the source
+    (measured: 200 files waited 25 s and arrived within 1 s of one new write).
+    A small file written every few seconds on each node is that next change.
+    `fmt` is "%s" for a shell and "%%s" inside a systemd unit.
+    """
+    tick = "/tmp/tick-" + node_id(args)
+    beat = ("while :; do date +%s > %s; weed filer.copy %s http://localhost:8888%s/ >/dev/null 2>&1; sleep %d; done"
+            % (fmt, tick, tick, TICK_DIR, args.tick_seconds))
+    return "%s & exec weed %s" % (beat, " ".join(shlex.quote(x) for x in sync_args(args)))
+
+
+def publishes(args):
+    return args.publish or ["8888:8888", "18888:18888", "8333:8333"]
+
+
+def run_cmds(args):
+    name = args.name
+    server = [args.runtime, "run", "-d", "--name", name, "--restart", "always"]
+    for n in args.network or []:
+        server += ["--network", n]
+    for p in publishes(args):
+        server += ["-p", p]
+    server += ["-v", "%s:/data%s" % (args.data, ":Z" if args.data.startswith("/") else ""), args.image] + server_args(args)
+    sync = [args.runtime, "run", "-d", "--name", name + "-sync", "--restart", "always",
+            "--network", "container:" + name, "--entrypoint", "/bin/sh", args.image, "-c", sync_script(args)]
+    return server, sync
+
+
+def need_runtime(args):
+    # e.g. a Mac with Docker Desktop only: say what to do instead of a traceback
+    if shutil.which(args.runtime) is None:
+        die("%s is not installed on this host. Pass --runtime podman|docker or set WEEDDUET_RUNTIME." % args.runtime)
+
+
+def cmd_up(args):
+    server, sync = run_cmds(args)
+    if args.dry_run:
+        print(" ".join(shlex.quote(x) for x in server))
+        print(" ".join(shlex.quote(x) for x in sync))
+        return 0
+    need_runtime(args)
+    for c in (server, sync):
+        r = subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        if r.returncode != 0:
+            die("%s failed:\n%s" % (" ".join(c[:4]), r.stdout))
+        if c is server:
+            port = publishes(args)[0].split(":")[-2]
+            host = publishes(args)[0].split(":")[0] if publishes(args)[0].count(":") == 2 else "127.0.0.1"
+            deadline = time.time() + 90
+            while True:
+                try:
+                    if call("GET", "http://%s:%s/" % (host, port), timeout=3)[0] == 200:
+                        break
+                except OSError:
+                    pass
+                if time.time() > deadline:
+                    die("the filer did not answer on %s:%s within 90s; see `%s logs %s`" % (host, port, args.runtime, args.name))
+                time.sleep(1)
+    print("%s: SeaweedFS and its sync from %s are running" % (args.name, peer_addr(args.peer)))
+    return 0
+
+
+def cmd_down(args):
+    need_runtime(args)
+    for c in (args.name + "-sync", args.name):
+        # `podman rm` takes the stop timeout itself; `docker rm` has no -t (it fails
+        # with "unknown shorthand flag" and removes nothing), so: stop, then rm.
+        # -v: the image declares VOLUME /data, so the sync container gets an anonymous
+        # volume, and without -v every down/up cycle leaves one behind (53 of them on
+        # the test host). -v does not touch a named volume or a host directory.
+        if args.runtime == "docker":
+            cmds = [["docker", "stop", "-t", "30", c], ["docker", "rm", "-f", "-v", c]]
+        else:
+            cmds = [[args.runtime, "rm", "-f", "-v", "-t", "30", c]]
+        for cmd in cmds:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("%s: containers removed, data kept in %s" % (args.name, args.data))
+    return 0
+
+
+def cmd_quadlet(args):
+    """Write Podman Quadlet units for this node (systemd starts them at boot)."""
+    name = args.name
+    nets = "".join("Network=%s\n" % n for n in args.network or [])
+    pubs = "".join("PublishPort=%s\n" % p for p in publishes(args))
+    vol = "%s:/data%s" % (args.data, ":Z" if args.data.startswith("/") else "")
+    server = (
+        "# Written by weedduet %s. One complete SeaweedFS (master, volume, filer, S3) for this node.\n"
+        "[Unit]\nDescription=weedduet SeaweedFS (%s)\n\n"
+        "[Container]\nContainerName=%s\nImage=%s\n%s%sVolume=%s\nExec=%s\n\n"
+        "[Service]\nRestart=always\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
+        % (VERSION, name, name, args.image, nets, pubs, vol, " ".join(server_args(args))))
+    sync = (
+        "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
+        "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\n\n"
+        "[Container]\nContainerName=%s-sync\nImage=%s\nNetwork=container:%s\nEntrypoint=/bin/sh\nExec=-c %s\n\n"
+        "[Service]\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+        % (VERSION, peer_addr(args.peer), name, name, name, name, args.image, name,
+           '"' + sync_script(args, "%%s").replace("\\", "\\\\").replace('"', '\\"') + '"'))
+    out = os.path.expanduser(args.out)
+    os.makedirs(out, exist_ok=True)
+    for fn, text in ((name + ".container", server), (name + "-sync.container", sync)):
+        with open(os.path.join(out, fn), "w") as f:
+            f.write(text)
+        print("wrote " + os.path.join(out, fn))
+    print("next: systemctl --user daemon-reload && systemctl --user start %s %s-sync" % (name, name))
+    print("      loginctl enable-linger $USER    # or the containers stop when you log out")
+    return 0
+
+
+# ---- versions, offline bundle --------------------------------------------
+
+ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+
+
+def out_of(cmd, timeout=60):
+    """First line of a command's output, or "" when it fails or is not there."""
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout.strip().split("\n")[0] if r.returncode == 0 else ""
+
+
+def image_info(runtime, image):
+    """What the runtime knows about a local image, or None when the image is not there.
+
+    The id is not comparable between runtimes: Podman prints the digest of the image
+    config, Docker with the containerd image store prints the digest of the manifest.
+    """
+    try:
+        r = subprocess.run([runtime, "image", "inspect", image], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           universal_newlines=True, timeout=60)
+        d = json.loads(r.stdout)[0] if r.returncode == 0 else None
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        d = None
+    if not d:
+        return None
+    iid = d.get("Id") or ""
+    return {"id": iid if iid.startswith("sha256:") else "sha256:" + iid,
+            "digests": d.get("RepoDigests") or [],
+            "platform": "%s/%s" % (d.get("Os") or "?", d.get("Architecture") or "?")}
+
+
+def engine_info(runtime):
+    """Where the containers really run (on a Mac that is a Linux VM, not the Mac)."""
+    if runtime == "docker":
+        fmt = "{{.OperatingSystem}}, kernel {{.KernelVersion}}, {{.Architecture}}"
+    else:
+        fmt = ("{{.Host.Distribution.Distribution}} {{.Host.Distribution.Version}}, kernel {{.Host.Kernel}}, "
+               "{{.Host.Arch}}, rootless {{.Host.Security.Rootless}}")
+    return out_of([runtime, "info", "--format", fmt])
+
+
+def host_os():
+    name = ""
+    if platform.system() == "Darwin":
+        name = "macOS " + platform.mac_ver()[0]
+    else:
+        try:
+            with open("/etc/os-release") as f:
+                for line in f:
+                    if line.startswith("PRETTY_NAME="):
+                        name = line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+    return "%s%s %s %s" % (name + ", " if name else "", platform.system(), platform.release(), platform.machine())
+
+
+def cmd_version(args):
+    """The versions a bug report or a test log needs. Prints no host name and no address."""
+    say = lambda k, v: print("%-10s%s" % (k, v))
+    say("weedduet", VERSION)
+    say("python", platform.python_version())
+    say("host", host_os())
+    if shutil.which(args.runtime) is None:
+        say("runtime", "%s: not found" % args.runtime)
+        return 0
+    say("runtime", out_of([args.runtime, "--version"]) or "%s: no answer" % args.runtime)
+    say("engine", engine_info(args.runtime) or "no answer")
+    say("image", args.image)
+    info = image_info(args.runtime, args.image)
+    if info is None:
+        say("image id", "not on this host")
+        return 0
+    say("image id", info["id"])
+    say("digest", ", ".join(info["digests"]) or "none recorded")
+    say("platform", info["platform"])
+    say("seaweedfs", out_of([args.runtime, "run", "--rm", "--entrypoint", "weed", args.image, "version"], 120)
+        or "could not run `weed version` in the image")
+    return 0
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for buf in iter(lambda: f.read(1 << 20), b""):
+            h.update(buf)
+    return h.hexdigest()
+
+
+def cmd_bundle(args):
+    """Save what a server without internet access needs into one directory.
+
+    The directory holds the SeaweedFS image as a tar, this script, bundle.json
+    (what was saved) and SHA256SUMS. Carry the directory to both servers and
+    run `weedduet load DIR` there.
+    """
+    need_runtime(args)
+    info = image_info(args.runtime, args.image)
+    if info is None:
+        die("image %s is not on this host. Get it first (%s pull %s), then run bundle again."
+            % (args.image, args.runtime, args.image))
+    out = os.path.expanduser(args.out)
+    os.makedirs(out, exist_ok=True)
+    arch = info["platform"].split("/")[-1]
+    tar = "%s-%s.tar" % (re.sub(r"[^A-Za-z0-9._-]+", "-", args.image.split("/")[-1]), arch)
+    dest = os.path.join(out, tar)
+    if os.path.exists(dest):
+        die("%s is already there. Remove it or choose another --out." % dest)
+    r = subprocess.run([args.runtime, "save", "-o", dest, args.image], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       universal_newlines=True)
+    if r.returncode != 0:
+        die("%s save failed:\n%s" % (args.runtime, r.stdout))
+    shutil.copyfile(os.path.abspath(__file__), os.path.join(out, "weedduet"))
+    os.chmod(os.path.join(out, "weedduet"), 0o755)
+    meta = {"weedduet": VERSION, "image": args.image, "image_id": info["id"], "digests": info["digests"],
+            "platform": info["platform"], "file": tar, "saved_with": out_of([args.runtime, "--version"]),
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with open(os.path.join(out, "bundle.json"), "w") as f:
+        json.dump(meta, f, indent=2, sort_keys=True)
+        f.write("\n")
+    with open(os.path.join(out, "SHA256SUMS"), "w") as f:
+        for fn in (tar, "weedduet", "bundle.json"):
+            f.write("%s  %s\n" % (sha256_file(os.path.join(out, fn)), fn))
+    print("wrote %s: %s (%d MB, %s), weedduet, bundle.json, SHA256SUMS"
+          % (out, tar, os.path.getsize(dest) // (1 << 20), info["platform"]))
+    print("next: copy the directory to both servers and run `./weedduet load .` inside it")
+    return 0
+
+
+def cmd_load(args):
+    """Check a bundle against its SHA256SUMS and load the image into the local runtime."""
+    need_runtime(args)
+    src = os.path.expanduser(args.bundle)
+    try:
+        with open(os.path.join(src, "bundle.json")) as f:
+            meta = json.load(f)
+        with open(os.path.join(src, "SHA256SUMS")) as f:
+            sums = [line.split(None, 1) for line in f if line.strip()]
+    except (OSError, ValueError) as e:
+        die("%s is not a weedduet bundle: %s" % (src, e))
+    for want, fn in sums:
+        fn = fn.strip()
+        if os.path.basename(fn) != fn:
+            die("SHA256SUMS names a file outside the bundle: %s" % fn)
+        try:
+            got = sha256_file(os.path.join(src, fn))
+        except OSError as e:
+            die("cannot read %s: %s" % (fn, e))
+        if got != want:
+            die("%s does not match SHA256SUMS (the copy is damaged or was changed). Nothing was loaded." % fn)
+    tar = meta.get("file") or ""
+    if os.path.basename(tar) != tar or tar not in [fn.strip() for _, fn in sums]:
+        die("bundle.json names an image file that SHA256SUMS does not cover: %r" % tar)
+    here = out_of([args.runtime, "info", "--format",
+                   "{{.Architecture}}" if args.runtime == "docker" else "{{.Host.Arch}}"]) or platform.machine()
+    here = ARCH.get(here.lower(), here.lower())
+    there = (meta.get("platform") or "").split("/")[-1]
+    if there != here and not args.force:
+        die("the bundle holds a %s image and this host runs %s containers; it would not start. "
+            "Make the bundle on a machine with the servers' CPU architecture, or pass --force." % (there, here))
+    r = subprocess.run([args.runtime, "load", "-i", os.path.join(src, tar)], stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, universal_newlines=True)
+    if r.returncode != 0:
+        die("%s load failed:\n%s" % (args.runtime, r.stdout))
+    info = image_info(args.runtime, meta.get("image") or "")
+    if info is None:
+        die("%s load succeeded but %s is not listed afterwards:\n%s" % (args.runtime, meta.get("image"), r.stdout))
+    print("checksums ok (%d files)" % len(sums))
+    print("loaded %s (%s)" % (meta["image"], info["platform"]))
+    print("image id %s" % info["id"])
+    if info["id"] != meta.get("image_id"):
+        print("  the bundle recorded %s; the id is only comparable when both sides use the same runtime"
+              % meta.get("image_id"))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="weedduet", description="SeaweedFS on two servers, no quorum, no shared volume.")
+    ap.add_argument("--version", action="version", version="weedduet " + VERSION)
+    sub = ap.add_subparsers(dest="cmd")
+
+    def pair(p):
+        p.add_argument("--a", help="filer URL of node A (default: $WEEDDUET_A_URL)")
+        p.add_argument("--b", help="filer URL of node B (default: $WEEDDUET_B_URL)")
+
+    def node(p):
+        p.add_argument("--name", default="weedduet", help="container name (the sync container is NAME-sync)")
+        p.add_argument("--peer", required=True, help="the other node's filer, HOST or HOST:PORT")
+        p.add_argument("--data", default="weedduet-data", help="named volume or absolute host directory for /data")
+        p.add_argument("--image", default=os.environ.get("WEEDDUET_IMAGE", DEFAULT_IMAGE))
+        p.add_argument("--ip", default="localhost", help="value for `weed server -ip` (default: localhost)")
+        p.add_argument("--network", action="append", help="container network, repeatable (default: the runtime's default)")
+        p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 8888, 18888, 8333)")
+        p.add_argument("--volume-max", type=int, default=0, help="maximum number of volumes, 0 = by free disk space")
+        p.add_argument("--volume-size-limit-mb", type=int, default=1024)
+        p.add_argument("--node-id", help="name used for this node's heartbeat file (default: the host name)")
+        p.add_argument("--tick-seconds", type=int, default=5, help="heartbeat interval (default 5)")
+        p.add_argument("--server-arg", action="append", help="extra argument for `weed server`, repeatable")
+        p.add_argument("--sync-arg", action="append", help="extra argument for `weed filer.sync`, repeatable")
+
+    p = sub.add_parser("up", help="start this node: SeaweedFS and the sync that pulls from the peer")
+    node(p)
+    p.add_argument("--runtime", default=os.environ.get("WEEDDUET_RUNTIME", "podman"), choices=["podman", "docker"])
+    p.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
+    p.set_defaults(fn=cmd_up)
+
+    p = sub.add_parser("down", help="remove this node's containers (data is kept)")
+    p.add_argument("--name", default="weedduet")
+    p.add_argument("--data", default="weedduet-data")
+    p.add_argument("--runtime", default=os.environ.get("WEEDDUET_RUNTIME", "podman"), choices=["podman", "docker"])
+    p.set_defaults(fn=cmd_down)
+
+    p = sub.add_parser("quadlet", help="write Podman Quadlet units for this node")
+    node(p)
+    p.add_argument("--out", default="~/.config/containers/systemd")
+    p.set_defaults(fn=cmd_quadlet)
+
+    p = sub.add_parser("status", help="are both nodes up, and does a write on one arrive on the other")
+    pair(p)
+    p.add_argument("--timeout", type=float, default=15, help="seconds to wait for the marker file (default 15)")
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("verify", help="compare the two file trees (names, sizes, checksums)")
+    pair(p)
+    p.add_argument("--path", default="/")
+    p.add_argument("--wait", type=float, default=0, help="keep comparing for up to this many seconds")
+    p.add_argument("--limit", type=int, default=20, help="paths to print per kind of difference")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("repair", help="copy what is missing or older so both trees match; deletes nothing")
+    pair(p)
+    p.add_argument("--path", default="/")
+    p.add_argument("--wait", type=float, default=10, help="let replication settle for this long first (default 10)")
+    p.add_argument("--settle", type=float, default=5, help="seconds between the two comparisons that must agree (default 5)")
+    p.add_argument("--prefer", choices=["newer", "a", "b"], default="newer", help="who wins when content differs")
+    p.add_argument("--force", action="store_true", help="repair even if replication is not working")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_repair)
+
+    def rt(p):
+        p.add_argument("--runtime", default=os.environ.get("WEEDDUET_RUNTIME", "podman"), choices=["podman", "docker"])
+
+    p = sub.add_parser("version", help="versions of weedduet, Python, the runtime, the image and the SeaweedFS in it")
+    rt(p)
+    p.add_argument("--image", default=os.environ.get("WEEDDUET_IMAGE", DEFAULT_IMAGE))
+    p.set_defaults(fn=cmd_version)
+
+    p = sub.add_parser("bundle", help="save the image and this script into a directory for servers without internet")
+    rt(p)
+    p.add_argument("--image", default=os.environ.get("WEEDDUET_IMAGE", DEFAULT_IMAGE))
+    p.add_argument("--out", default="weedduet-bundle", help="directory to write (default: weedduet-bundle)")
+    p.set_defaults(fn=cmd_bundle)
+
+    p = sub.add_parser("load", help="check a bundle's checksums and load its image into this host's runtime")
+    rt(p)
+    p.add_argument("bundle", help="the directory `weedduet bundle` wrote")
+    p.add_argument("--force", action="store_true", help="load even if the image is for another CPU architecture")
+    p.set_defaults(fn=cmd_load)
+
+    args = ap.parse_args()
+    if not args.cmd:
+        ap.print_help()
+        return 2
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

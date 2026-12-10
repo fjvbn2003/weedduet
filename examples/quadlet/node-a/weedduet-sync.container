@@ -1,0 +1,19 @@
+# Written by weedduet 0.1.0. Pulls the peer's changes into this node.
+[Unit]
+Description=weedduet sync from 192.0.2.12:8888 (weedduet)
+Requires=weedduet.service
+After=weedduet.service
+
+[Container]
+ContainerName=weedduet-sync
+Image=docker.io/chrislusf/seaweedfs:3.85
+Network=container:weedduet
+Entrypoint=/bin/sh
+Exec=-c "while :; do date +%%s > /tmp/tick-node-a; weed filer.copy /tmp/tick-node-a http://localhost:8888/.weedduet/tick/ >/dev/null 2>&1; sleep 5; done & exec weed filer.sync -a 192.0.2.12:8888 -b localhost:8888 -isActivePassive -a.filerProxy -b.filerProxy"
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

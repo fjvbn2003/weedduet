@@ -1,0 +1,20 @@
+# Written by weedduet 0.1.0. One complete SeaweedFS (master, volume, filer, S3) for this node.
+[Unit]
+Description=weedduet SeaweedFS (weedduet)
+
+[Container]
+ContainerName=weedduet
+Image=docker.io/chrislusf/seaweedfs:3.85
+PublishPort=192.0.2.11:8888:8888
+PublishPort=192.0.2.11:18888:18888
+PublishPort=127.0.0.1:8333:8333
+Volume=/srv/weedduet:/data:Z
+Exec=server -dir=/data -ip=localhost -ip.bind=0.0.0.0 -filer -s3 -volume.max=0 -master.volumeSizeLimitMB=1024
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

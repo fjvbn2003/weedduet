@@ -1,0 +1,77 @@
+weedduet scenarios: Docker version 29.7.2, build a7dcaa6, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-10T18:30:25Z
+  weedduet  0.1.0
+  python    3.9.6
+  host      macOS 26.5.2, Darwin 25.5.0 arm64
+  runtime   Docker version 29.7.2, build a7dcaa6
+  engine    Docker Desktop, kernel 7.0.12-linuxkit, aarch64
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  platform  linux/arm64
+  seaweedfs version 30GB 3.85 7d7e06681 linux arm64
+== t01 basic replication
+  ok    A -> B create, 16 ms
+  ok    B -> A create, 15 ms
+  ok    overwrite, 15 ms
+  ok    delete, 14 ms
+  ok    rename, 15 ms
+  ok    20 MB file (5 chunks), same sha256 on B after 629 ms
+  ok    status says HEALTHY
+  ok    verify says IDENTICAL
+== t02 partition, different files on each side
+  ok    both sides accepted 50 writes while cut off
+  ok    status says DEGRADED during the partition
+  ok    verify reports the differences during the partition
+  ok    identical 25665 ms after the link came back (100 files to exchange)
+== t03 partition, both sides change the same paths
+  f1  written on A, then 2 s later on B         -> A=200:B-late  B=200:B-late
+  tie written on both in the same second (2026-12-10T18:31:50Z / 2026-12-10T18:31:50Z) -> A=200:A-tie  B=200:B-tie
+  f3  deleted on A, then updated on B           -> A=200:B-updated  B=404:
+  f4  updated on A, then deleted on B           -> A=404:  B=200:A-updated
+  f5  deleted on both                           -> A=404:  B=404:
+  x   file on A, directory on B                 -> A=200 B=200 x/y.txt: A=404 B=200
+  ok    later write won on both sides (f1)
+  -- verify after the sync settled:
+     A http://127.0.0.1:18888: 4 files   B http://127.0.0.1:28888: 4 files
+       only on A        /t03/f3.txt
+       only on B        /t03/f4.txt
+       only on B        /t03/x/y.txt
+       file on one side, directory on the other: /t03/x
+       content differs  /t03/tie.txt   A mtime 2026-12-10T18:31:50Z  B mtime 2026-12-10T18:31:50Z
+     DIFFERENT: 5 paths (only on A 1, only on B 2, kind 1, content 1). Run `weedduet repair --dry-run` to see what a repair would do.
+  -- repair:
+     SKIP  /t03/x: file on one side, directory on the other; fix this one by hand
+     SKIP  /t03/x/y.txt: it is below /t03/x
+     copied A -> B  /t03/f3.txt  (only on A)
+     copied B -> A  /t03/f4.txt  (only on B)
+     copied A -> B  /t03/tie.txt  (A wins: same mtime, larger signature)
+     3 copied, 0 failed. Run `weedduet verify --wait 60` to confirm.
+  -- verify after repair:
+     A http://127.0.0.1:18888: 5 files   B http://127.0.0.1:28888: 5 files
+       only on B        /t03/x/y.txt
+       file on one side, directory on the other: /t03/x
+     DIFFERENT: 2 paths (only on A 0, only on B 1, kind 1, content 0). Run `weedduet repair --dry-run` to see what a repair would do.
+  ok    after repair only the file-versus-directory path (and what is below it) is left, as documented
+  after repair: f3 A=200:B-updated  B=200:B-updated | f4 A=200:A-updated  B=200:A-updated | tie A=200:A-tie  B=200:A-tie
+== t04 node B down, A keeps working, B comes back
+  ok    A served 200 writes and 20 deletes alone (2694 ms)
+  ok    status says DEGRADED
+  ok    B caught up and is identical 26875 ms after it started
+== t05 the sync process dies in the middle of a burst
+  ok    identical after the sync restarted (300 files, sync killed mid-way)
+== t06 node B loses its disk and starts empty
+  ok    down removed both containers and the sync container's anonymous volume, and kept the data volume
+  ok    empty B refilled with 586 files and is identical 39195 ms after it started
+  ok    a write on the rebuilt B reaches A, 14 ms
+== t07 2000 small files
+  ok    2000 files written in 7674 ms, identical on B 327 ms after the last write
+== t08 node B run by systemd (Podman Quadlet)
+  skipped: Quadlet is a Podman feature
+== t09 offline bundle: save the image, check it, load it
+  ok    bundle wrote DIR: seaweedfs-3.85-arm64.tar (49 MB, linux/arm64), weedduet, bundle.json, SHA256SUMS
+  ok    SHA256SUMS agrees with this host's own sha256 tool
+  ok    the copy of weedduet inside the bundle runs
+  ok    load checked the checksums and the image is there (sha256:49312939c00c)
+  ok    load refuses an image file that was changed after bundling
+  ok    verify says IDENTICAL (the nodes kept running)
+== result: 28 ok, 0 failed, 336 s

@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+
+# scratch directory of a local test run
+.work/
+
+# offline bundles: the image tar is large and is rebuilt with `weedduet bundle`
+weedduet-bundle/
+*.tar
+
+# editors and operating systems
+.DS_Store
+*.swp
+.idea/
+.vscode/

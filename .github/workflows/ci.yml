@@ -1,0 +1,95 @@
+name: CI
+
+# This workflow was written before the repository was published and had not
+# run at that time. What did run, by hand, is test/scenarios.sh with Docker on
+# arm64 and with rootless Podman on x86_64; the logs are in test/results/.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The workflow only reads the repository. No secrets are used.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Syntax (python, bash -n)
+        run: |
+          python3 -m py_compile bin/weedduet
+          rc=0
+          for f in $(git ls-files '*.sh'); do
+            bash -n "$f" || { echo "::error file=$f::bash -n failed"; rc=1; }
+          done
+          exit $rc
+
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          # test/lib.sh is sourced and has no shebang, hence --shell=bash.
+          # Only error-level findings fail the job; warnings and notes are
+          # printed below for information.
+          git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=error
+          echo "--- warnings and notes (do not fail the job) ---"
+          git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=style --format=gcc || true
+
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pull the SeaweedFS image
+        # The log header and the bundle scenario (t09) need the image to be
+        # present before the first container starts.
+        run: |
+          docker version --format 'docker {{.Server.Version}}'
+          docker pull docker.io/chrislusf/seaweedfs:3.85
+          docker image inspect docker.io/chrislusf/seaweedfs:3.85 --format '{{.Id}} {{index .RepoDigests 0}}'
+
+      - name: Failure scenarios (two nodes as containers, Docker)
+        # KEEP=1 leaves the containers running so that their logs can be
+        # collected when a scenario fails. t08 (Quadlet) skips itself with Docker.
+        env:
+          WEEDDUET_RUNTIME: docker
+          KEEP: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          set -o pipefail
+          test/scenarios.sh 2>&1 | tee "$RUNNER_TEMP/logs/scenarios.log"
+
+      - name: Collect logs
+        if: failure() || cancelled()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          docker ps -a > "$RUNNER_TEMP/logs/docker-ps.txt" 2>&1 || true
+          for c in wd-a wd-b wd-a-sync wd-b-sync; do
+            docker logs "$c" > "$RUNNER_TEMP/logs/$c.log" 2>&1 || true
+          done
+
+      - name: Upload logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-logs
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: warn
+          retention-days: 14

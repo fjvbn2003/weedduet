@@ -1,0 +1,82 @@
+weedduet scenarios: podman version 5.8.2, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-10T18:30:28Z
+  weedduet  0.1.0
+  python    3.9.25
+  host      Rocky Linux 9.8 (Blue Onyx), Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64
+  runtime   podman version 5.8.2
+  engine    rocky 9.8, kernel 5.14.0-687.10.1.el9_8.0.1.x86_64, amd64, rootless true
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1
+  digest    docker.io/chrislusf/seaweedfs@sha256:685a3d9392b5a4ed7f459aa96768f5f150c4c787fff5d3f141f1e45e204a04dd, docker.io/chrislusf/seaweedfs@sha256:776e3eac0f5142a4354b3076706bff4cbe8af92807d2e1b328bfa71944b8906e
+  platform  linux/amd64
+  seaweedfs version 30GB 3.85 7d7e06681 linux amd64
+== t01 basic replication
+  ok    A -> B create, 3 ms
+  ok    B -> A create, 4 ms
+  ok    overwrite, 3 ms
+  ok    delete, 3 ms
+  ok    rename, 5 ms
+  ok    20 MB file (5 chunks), same sha256 on B after 332 ms
+  ok    status says HEALTHY
+  ok    verify says IDENTICAL
+== t02 partition, different files on each side
+  ok    both sides accepted 50 writes while cut off
+  ok    status says DEGRADED during the partition
+  ok    verify reports the differences during the partition
+  ok    identical 1060 ms after the link came back (100 files to exchange)
+== t03 partition, both sides change the same paths
+  f1  written on A, then 2 s later on B         -> A=200:B-late  B=200:B-late
+  tie written on both in the same second (2026-12-10T18:31:24Z / 2026-12-10T18:31:24Z) -> A=200:A-tie  B=200:B-tie
+  f3  deleted on A, then updated on B           -> A=200:B-updated  B=404:
+  f4  updated on A, then deleted on B           -> A=404:  B=200:A-updated
+  f5  deleted on both                           -> A=404:  B=404:
+  x   file on A, directory on B                 -> A=200 B=200 x/y.txt: A=404 B=200
+  ok    later write won on both sides (f1)
+  -- verify after the sync settled:
+     A http://127.0.0.1:18888: 4 files   B http://127.0.0.1:28888: 4 files
+       only on A        /t03/f3.txt
+       only on B        /t03/f4.txt
+       only on B        /t03/x/y.txt
+       file on one side, directory on the other: /t03/x
+       content differs  /t03/tie.txt   A mtime 2026-12-10T18:31:24Z  B mtime 2026-12-10T18:31:24Z
+     DIFFERENT: 5 paths (only on A 1, only on B 2, kind 1, content 1). Run `weedduet repair --dry-run` to see what a repair would do.
+  -- repair:
+     SKIP  /t03/x: file on one side, directory on the other; fix this one by hand
+     SKIP  /t03/x/y.txt: it is below /t03/x
+     copied A -> B  /t03/f3.txt  (only on A)
+     copied B -> A  /t03/f4.txt  (only on B)
+     copied A -> B  /t03/tie.txt  (A wins: same mtime, larger signature)
+     3 copied, 0 failed. Run `weedduet verify --wait 60` to confirm.
+  -- verify after repair:
+     A http://127.0.0.1:18888: 5 files   B http://127.0.0.1:28888: 5 files
+       only on B        /t03/x/y.txt
+       file on one side, directory on the other: /t03/x
+     DIFFERENT: 2 paths (only on A 0, only on B 1, kind 1, content 0). Run `weedduet repair --dry-run` to see what a repair would do.
+  ok    after repair only the file-versus-directory path (and what is below it) is left, as documented
+  after repair: f3 A=200:B-updated  B=200:B-updated | f4 A=200:A-updated  B=200:A-updated | tie A=200:A-tie  B=200:A-tie
+== t04 node B down, A keeps working, B comes back
+time="2026-12-10T18:33:12Z" level=warning msg="StopSignal SIGTERM failed to stop container wd-b in 30 seconds, resorting to SIGKILL"
+  ok    A served 200 writes and 20 deletes alone (830 ms)
+  ok    status says DEGRADED
+  ok    B caught up and is identical 22654 ms after it started
+== t05 the sync process dies in the middle of a burst
+  ok    identical after the sync restarted (300 files, sync killed mid-way)
+== t06 node B loses its disk and starts empty
+  ok    down removed both containers and the sync container's anonymous volume, and kept the data volume
+  ok    empty B refilled with 586 files and is identical 38794 ms after it started
+  ok    a write on the rebuilt B reaches A, 4 ms
+== t07 2000 small files
+  ok    2000 files written in 5994 ms, identical on B 93 ms after the last write
+== t08 node B run by systemd (Podman Quadlet)
+time="2026-12-10T18:35:49Z" level=warning msg="StopSignal SIGTERM failed to stop container wd-b in 30 seconds, resorting to SIGKILL"
+  ok    systemd started the two generated units
+  ok    A -> B through the systemd-managed node, 3 ms
+  ok    B -> A, 3 ms
+  ok    verify says IDENTICAL
+== t09 offline bundle: save the image, check it, load it
+  ok    bundle wrote DIR: seaweedfs-3.85-amd64.tar (119 MB, linux/amd64), weedduet, bundle.json, SHA256SUMS
+  ok    SHA256SUMS agrees with this host's own sha256 tool
+  ok    the copy of weedduet inside the bundle runs
+  ok    load checked the checksums and the image is there (sha256:44f6b5f27b1a)
+  ok    load refuses an image file that was changed after bundling
+  ok    verify says IDENTICAL (the nodes kept running)
+== result: 32 ok, 0 failed, 374 s

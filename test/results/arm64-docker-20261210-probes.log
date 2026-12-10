@@ -1,0 +1,114 @@
+Probes on the arm64 Docker host, 2026-12-10 (UTC). weedduet 0.1.0, Docker 29.7.2 (Docker Desktop), macOS 26.5.2 arm64,
+image chrislusf/seaweedfs:3.85 (sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a, linux/arm64).
+These are one-off experiments, not part of test/scenarios.sh. Each used the test rig (test/lib.sh): two nodes as
+containers on one machine. The text above each block says what was done.
+The probes ran before `down` learned to remove the sync container's anonymous volume; the checksum of
+`weedduet` in probe 3 is that of the file as it was then.
+
+### Probe 1: how long until both nodes are identical after the link returns, for four lengths of the cut
+# For each length: disconnect the link, write 5 files on each side, wait until the cut has lasted that long,
+# reconnect, then time `weedduet verify --wait 180`. Ten seconds of rest between the rounds.
+cut for 2077 ms -> identical 1265 ms after the link came back
+cut for 10117 ms -> identical 11429 ms after the link came back
+cut for 30043 ms -> identical 4346 ms after the link came back
+cut for 60121 ms -> identical 253 ms after the link came back
+
+### Probe 2: does a restarted node catch up without a heartbeat?
+# The sync containers were replaced by plain `weed filer.sync -a PEER:8888 -b localhost:8888 -isActivePassive
+# -a.filerProxy -b.filerProxy` (no heartbeat loop). Node B and its sync were stopped, 200 files were written to A,
+# B was started, then its sync once B's filer answered. Files under /t04 on B were counted 5, 15 and 25 s later,
+# then one ordinary file was written on A and the count repeated.
+warm-up write A -> B with plain filer.sync: 16 ms
+no new write on A, 5 s after B's sync started: files on B = 200
+no new write on A, 15 s after B's sync started: files on B = 200
+no new write on A, 25 s after B's sync started: files on B = 200
+-- one ordinary write on A: HTTP 201
+1102 ms after that write: files on B = 200
+
+### Probe 2b: the same, but B's sync container was started right after B, before B's filer answered
+warm-up write A -> B with plain filer.sync: 19 ms
+no new write on A, 5 s after B's sync started: files on B = 200
+no new write on A, 15 s after B's sync started: files on B = 200
+no new write on A, 25 s after B's sync started: files on B = 200
+-- one ordinary write on A: HTTP 201
+1097 ms after that write: files on B = 200
+
+### Probe 3: status and verify on a fresh rig; stop time of a node; bundle, remove the image, load, t01
+== before
+weedduet  0.1.0
+python    3.9.6
+host      macOS 26.5.2, Darwin 25.5.0 arm64
+runtime   Docker version 29.7.2, build a7dcaa6
+engine    Docker Desktop, kernel 7.0.12-linuxkit, aarch64
+image     docker.io/chrislusf/seaweedfs:3.85
+image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+platform  linux/arm64
+seaweedfs version 30GB 3.85 7d7e06681 linux arm64
+== status and verify on the rig
+A http://127.0.0.1:18888       up, SeaweedFS 30GB 3.85 7d7e06681
+B http://127.0.0.1:28888       up, SeaweedFS 30GB 3.85 7d7e06681
+replication A -> B: ok, 56 ms
+replication B -> A: ok, 59 ms
+HEALTHY
+A http://127.0.0.1:18888: 0 files   B http://127.0.0.1:28888: 0 files
+IDENTICAL
+== stop wd-b-sync and wd-b with a 30 s grace period
+wd-b-sync stopped after 55 ms, exit code 0
+wd-b stopped after 10203 ms, exit code 0
+== bundle
+wrote DIR: seaweedfs-3.85-arm64.tar (49 MB, linux/arm64), weedduet, bundle.json, SHA256SUMS
+next: copy the directory to both servers and run `./weedduet load .` inside it
+ 
+244 SHA256SUMS
+442 bundle.json
+52311552 seaweedfs-3.85-arm64.tar
+34043 weedduet
+{
+  "created": "2026-12-10T18:20:02Z",
+  "digests": [
+    "chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a"
+  ],
+  "file": "seaweedfs-3.85-arm64.tar",
+  "image": "docker.io/chrislusf/seaweedfs:3.85",
+  "image_id": "sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a",
+  "platform": "linux/arm64",
+  "saved_with": "Docker version 29.7.2, build a7dcaa6",
+  "weedduet": "0.1.0"
+}
+  6edd1484f5b8371ada96881949bf7f43fc82f89f5a1d38bb5404c3e3228ad2e7  seaweedfs-3.85-arm64.tar
+  283671dc5f991773e71199472f930432f011b9c0e3c2c9a917649f3af4d42022  weedduet
+  cbb327b51e995c9e34c2f33c2376d38c8de34794add997f7bd8cb29e85364113  bundle.json
+== the image is removed from this host
+Untagged: chrislusf/seaweedfs:3.85
+Deleted: sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+image     docker.io/chrislusf/seaweedfs:3.85
+image id  not on this host
+== load
+checksums ok (3 files)
+loaded docker.io/chrislusf/seaweedfs:3.85 (linux/arm64)
+image id sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+== after
+weedduet  0.1.0
+python    3.9.6
+host      macOS 26.5.2, Darwin 25.5.0 arm64
+runtime   Docker version 29.7.2, build a7dcaa6
+engine    Docker Desktop, kernel 7.0.12-linuxkit, aarch64
+image     docker.io/chrislusf/seaweedfs:3.85
+image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+platform  linux/arm64
+seaweedfs version 30GB 3.85 7d7e06681 linux arm64
+== t01 with the loaded image
+  image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+== t01 basic replication
+  ok    A -> B create, 14 ms
+  ok    B -> A create, 14 ms
+  ok    overwrite, 14 ms
+  ok    delete, 14 ms
+  ok    rename, 14 ms
+  ok    20 MB file (5 chunks), same sha256 on B after 620 ms
+  ok    status says HEALTHY
+  ok    verify says IDENTICAL
+== result: 8 ok, 0 failed, 51 s
