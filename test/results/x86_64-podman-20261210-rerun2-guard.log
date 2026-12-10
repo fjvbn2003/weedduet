@@ -1,0 +1,17 @@
+tree sha256 fae2a88541ce590f404824a86ffd22a677baaa540b930da8a95a0bb9f8005f29; free on /: 16547M; own leftovers: 0 containers
+2026-12-10T19:44:21Z pre other-units=0 other-containers=0 load=0.92 1.00 0.74
+2026-12-10T19:44:52Z during other-units=0 other-containers=0 load=0.71 0.94 0.73
+2026-12-10T19:45:22Z during other-units=0 other-containers=0 load=0.67 0.91 0.73
+2026-12-10T19:45:52Z during other-units=0 other-containers=0 load=0.40 0.82 0.70
+2026-12-10T19:46:22Z during other-units=0 other-containers=0 load=0.32 0.76 0.69
+2026-12-10T19:46:52Z during other-units=0 other-containers=0 load=0.20 0.69 0.66
+2026-12-10T19:47:22Z during other-units=0 other-containers=0 load=0.69 0.75 0.68
+2026-12-10T19:47:52Z during other-units=0 other-containers=0 load=0.42 0.68 0.66
+2026-12-10T19:48:22Z during other-units=0 other-containers=0 load=0.33 0.63 0.64
+2026-12-10T19:48:52Z during other-units=0 other-containers=0 load=0.20 0.57 0.62
+2026-12-10T19:49:22Z during other-units=0 other-containers=0 load=0.58 0.64 0.64
+2026-12-10T19:49:52Z during other-units=0 other-containers=0 load=0.35 0.57 0.62
+2026-12-10T19:50:22Z during other-units=0 other-containers=0 load=0.21 0.52 0.60
+2026-12-10T19:50:46Z post other-units=0 other-containers=0 load=0.15 0.48 0.59
+window 1796931861..1796932246 (385 s); container events in window: 1325, of other jobs: 0; command units started by other jobs in window: 0
+CLEAN: 14 samples (start, every 30 s, end), 0 with another job or container; 0 foreign container events; 0 foreign units started

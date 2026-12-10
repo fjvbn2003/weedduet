@@ -16,7 +16,7 @@ Bug reports with a reproducing scenario are the most useful contribution.
 
   They start two SeaweedFS nodes (four containers) on the local machine. The
   image must already be there (`podman pull docker.io/chrislusf/seaweedfs:3.85`);
-  a full run took about six minutes on the two test hosts (336 to 374 s).
+  a full run took about six minutes on the two test hosts (336 to 380 s).
 - A run prints the versions it tested (tool, runtime, host, image id and
   digest, SeaweedFS) at the top. If you add a row to "Tested with" in the
   README, add the log to `test/results/` and remove host names, user names

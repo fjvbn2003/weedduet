@@ -7,7 +7,26 @@ release may change behaviour.
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- The x86_64 measurements were replaced by two runs made with nothing else
+  running on the test machine. The run behind the x86_64 numbers of 0.1.0
+  shared the 2-vCPU machine with another test job for about its first two
+  minutes, which the check used at the time did not notice. It passed all 32
+  checks; its log is kept as
+  `test/results/x86_64-podman-20261210-overlapped.log` and its times are no
+  longer used. README, README.ko, `docs/scenarios.md` and CONTRIBUTING now
+  give the values of `x86_64-podman-20261210-rerun1.log` and
+  `x86_64-podman-20261210-rerun2.log`. What differed is listed in
+  `test/results/README.md`. No code changed.
+
+### Added
+
+- A row for the GitHub Actions runner under "Tested with": the first run of
+  the CI workflow (Docker 29.4.2 on `ubuntu-latest`, x86_64) passed the lint
+  job and 28 of 28 scenario checks. Its output is
+  `test/results/x86_64-docker-20261210-ci.log`. The sentences that said the
+  workflow had not run were corrected.
 
 ## [0.1.0] - 2026-12-11
 
