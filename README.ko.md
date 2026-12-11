@@ -301,5 +301,13 @@ Podman 대 Docker 의 비교로 읽지 마십시오. 두 호스트는 거의 모
 
 ## 관련 프로젝트
 
-[pgduet](https://github.com/fjvbn2003/pgduet) 은 같은 방식을 PostgreSQL 에
-적용한 도구입니다. 노드 두 대가 모두 쓰기를 받고, 정족수가 없습니다.
+듀엣 시리즈는 Podman 이나 Docker 만 있는 온프레미스 서버 두 대를 위한 도구 모음이고,
+서비스마다 작은 도구가 하나씩 있습니다. 세 번째 노드, 공유 스토리지, Kubernetes 가 필요
+없으며, 자동으로 절체되는 것은 없습니다.
+
+| 도구 | 서비스 | 두 노드의 동작 방식 |
+|:---|:---|:---|
+| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | 두 노드가 모두 쓰기를 받고, 논리 복제로 서로를 따라갑니다 |
+| [mariaduet](https://github.com/fjvbn2003/mariaduet) | MariaDB 11.8 | 두 노드가 모두 쓰기를 받고, GTID 복제로 서로를 따라갑니다 |
+| **weedduet** (이 저장소) | SeaweedFS 3.85 | 독립된 클러스터 둘을 `filer.sync` 로 잇습니다 |
+| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | primary 하나와 replica 하나를 두고, 전환·승격·재합류를 손으로 합니다 |

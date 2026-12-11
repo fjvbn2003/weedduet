@@ -309,5 +309,13 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 
 ## Related
 
-[pgduet](https://github.com/fjvbn2003/pgduet) does the same for PostgreSQL:
-two nodes, both writable, no quorum.
+The duet series: one small tool per service, for two on-prem servers that have only
+Podman or Docker. No third node, no shared storage, no Kubernetes, and nothing fails
+over by itself.
+
+| Tool | Service | How the two nodes work |
+|:---|:---|:---|
+| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | Both nodes writable, two-way logical replication |
+| [mariaduet](https://github.com/fjvbn2003/mariaduet) | MariaDB 11.8 | Both nodes writable, two-way GTID replication |
+| **weedduet** (this repository) | SeaweedFS 3.85 | Two independent clusters joined by `filer.sync` |
+| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | One primary and one replica; switch, promote and rejoin by hand |
