@@ -4,6 +4,8 @@
 
 [English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
 
+[데모 열기](https://fjvbn2003.github.io/duet-lab/) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+
 **두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 회선이 끊겨도 각자 읽고 씁니다.**
 연결이 돌아오면 두 파일 트리를 비교하고 충돌을 미리 확인할 수 있습니다.
 복구 작업으로 바꿀 수 있는 경로 수도 제한할 수 있습니다.

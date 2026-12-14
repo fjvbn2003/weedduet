@@ -7,6 +7,9 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Record a rolling reboot on two guests, with checks and two-sided reads before and after every write.
+- Add English and Korean contributor instructions, branch guidelines and issue templates.
+
 ### Fixed
 
 - Repair previews skip marker writes. Recheck changed paths and validate copied

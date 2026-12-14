@@ -4,6 +4,8 @@
 
 [한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
 
+[Replay the outage](https://fjvbn2003.github.io/duet-lab/) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+
 **Keep a local copy of your files at two sites with SeaweedFS.** Each
 site can read and write during an outage. When the link returns, compare
 both file trees, preview conflicts and cap the number of paths a repair can
