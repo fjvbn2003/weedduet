@@ -136,6 +136,23 @@ class SandboxTest(unittest.TestCase):
         self.assertFalse(directory.exists())
         self.preserved()
 
+    def test_failed_checks_show_the_mismatch_and_keep_the_failure(self):
+        result = self.call(
+            "bash",
+            "-uc",
+            """. test/lib.sh
+fixture_failure() { echo 'only on A  /t01/moved.txt'; echo 'cannot read B' >&2; return 2; }
+check 'final content comparison' fixture_failure
+test "$FAIL" = 1 && test "$PASS" = 0""",
+            KEEP="1",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FAIL  final content comparison", result.stdout)
+        self.assertIn("exit 2", result.stdout)
+        self.assertIn("only on A  /t01/moved.txt", result.stdout)
+        self.assertIn("cannot read B", result.stdout)
+        self.preserved()
+
     def test_restart_while_original_shell_is_active_is_refused(self):
         command = '. test/lib.sh; make clean RUN="$RIG" >/dev/null 2>&1 && exit 1; test -d "$WORK"'
         result = self.call("bash", "-uc", command, KEEP="1")

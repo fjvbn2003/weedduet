@@ -34,6 +34,7 @@ sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
   [ "$probe_rc" = 0 ] && echo "$report" | grep -Fxq 'duet_healthy{tool="weedduet"} 1' && ok "healthy Prometheus sample" || bad "check --prometheus: $report"
   $W check --a "$A" --b "$A" >/dev/null 2>&1; [ $? = 1 ] && ok "rejects the same filer twice" || bad "duplicate endpoints"
   check "verify says IDENTICAL" $W verify --wait 30
+  check "read both copies of the moved and multi-chunk files" $W verify --path /t01 --read-data --max-bytes 50000000
 }
 
 t02() { echo "== t02 partition, different files on each side"

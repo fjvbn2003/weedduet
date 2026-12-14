@@ -139,4 +139,16 @@ ms() { echo $(( $(now_ns) / 1000000 )); }
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "  ok    $*"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL  $*"; }
-check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else bad "$d"; fi; }
+# Only invoke this helper on the synthetic pair. Preserve the failed command's
+# own diagnosis before cleanup, even if the replicas converge a moment later.
+check() {
+  local label=$1 out result
+  shift
+  if out=$("$@" 2>&1); then
+    ok "$label"
+  else
+    result=$?
+    bad "$label (exit $result)"
+    printf '%s\n' "$out" | sed -n '1,30s/^/  | /p'
+  fi
+}
