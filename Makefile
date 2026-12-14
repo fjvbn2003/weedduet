@@ -28,6 +28,7 @@ lint:
 
 unit:
 	python3 test/test_operations.py
+	python3 test/test_s3.py
 	python3 test/test_sandbox.py
 
 test: unit

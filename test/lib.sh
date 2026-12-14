@@ -89,15 +89,19 @@ node_opts() { # the options that describe node a|b on the rig
   echo "--name ${RIG}-$n --node-id $n --peer ${RIG}-$peer --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:8888 --volume-max 30 --volume-size-limit-mb 64 $SYNC_EXTRA"
 }
 # shellcheck disable=SC2046
-node_up() { $W up $(node_opts "$1") >/dev/null; }   # the real `weedduet up`
+node_up() { local side=$1; shift; $W up $(node_opts "$side") "$@" >/dev/null; }   # the real `weedduet up`
 
 wait_http() { for _ in $(seq 90); do curl -sf -m 2 -o /dev/null "$1/" && return 0; sleep 1; done; echo "not up: $1" >&2; return 1; }
 
-rig_up() {
-  rig_down
+setup_networks() {
   $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
   $CT network create ${RIG}-lan-a >/dev/null || return 1
   $CT network create ${RIG}-lan-b >/dev/null || return 1
+}
+
+rig_up() {
+  rig_down
+  setup_networks || return 1
   node_up a && node_up b || return 1
   wait_http $A && wait_http $B || return 1
   wait_sync

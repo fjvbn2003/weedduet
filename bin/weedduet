@@ -3,7 +3,7 @@
 """weedduet: SeaweedFS on two servers, no quorum, no shared volume.
 
 Each server runs its own complete single-node SeaweedFS (master, volume, filer,
-S3) and pulls the other server's changes with `weed filer.sync`. weedduet starts
+optional authenticated S3) and pulls the other server's changes with `weed filer.sync`. weedduet starts
 the containers, checks that replication works in both directions, compares the
 two file trees, and repairs the differences a partition can leave behind.
 
@@ -17,14 +17,17 @@ import calendar
 import concurrent.futures
 import hashlib
 import http.client
+import ipaddress
 import json
 import math
 import os
 import platform
 import re
+import secrets
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -617,6 +620,190 @@ def cmd_status(args):
     return 0 if ok else 1
 
 
+# ---- optional, bucket-scoped S3 access -----------------------------------
+
+S3_FILE = "/etc/weedduet/s3.json"
+S3_ACCESS = ("read-only", "read-write")
+S3_LIMIT = 65536
+
+
+class Once(argparse.Action):
+    """Reject repeated policy options, including the --option=value form."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error("%s cannot be repeated" % option_string)
+        setattr(namespace, self.dest, values)
+
+
+def bucket_name(name):
+    # Portable subset. No wildcards, prefixes, dots or action separators.
+    return isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", name)
+
+
+def s3_actions(bucket, access):
+    rights = ["Read", "List"]
+    if access == "read-write":
+        rights.append("Write")  # SeaweedFS includes deletes in Write.
+    return [action + ":" + bucket for action in rights]
+
+
+def cmd_s3_config(args):
+    if not bucket_name(args.bucket):
+        die("use a 3-63 character lower-case bucket name with letters, digits and interior hyphens")
+    identity = {"name": "app", "actions": s3_actions(args.bucket, args.access),
+                "credentials": [{"accessKey": secrets.token_hex(10).upper(), "secretKey": secrets.token_hex(20)}]}
+    target = os.path.abspath(os.path.expanduser(args.out))
+    parent = os.path.dirname(target)
+    try:
+        fd, tmp = tempfile.mkstemp(dir=parent, prefix=".weedduet-s3-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                os.fchmod(f.fileno(), 0o600)
+                json.dump({"identities": [identity]}, f, indent=2)
+                f.write("\n")
+                f.flush()
+                os.fsync(f.fileno())
+            # Publish only the completed file and never replace a previous credential.
+            os.link(tmp, target)
+        finally:
+            os.unlink(tmp)
+        directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except FileExistsError:
+        die("S3 configuration already exists. Use a new, private file for rotation.")
+    except OSError:
+        die("could not publish the private S3 configuration. Check the directory and existing files.")
+    print("Created a private S3 configuration for %s (%s)." % (args.bucket, args.access))
+    if args.access == "read-write":
+        print("Write access includes object deletion. Keep a separate backup.")
+    return 0
+
+
+def s3_policy(path, access):
+    """Accept just one explicit application identity. Never echo keys or parser errors."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError
+        return obj
+
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid()
+                    or stat.S_IMODE(st.st_mode) not in (0o400, 0o600) or st.st_size > S3_LIMIT):
+                raise ValueError
+            raw = f.read(S3_LIMIT + 1)
+        if not raw or len(raw) != st.st_size:
+            raise ValueError
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        if not isinstance(config, dict) or set(config) != {"identities"} or not isinstance(config["identities"], list):
+            raise ValueError
+        ident, = config["identities"]
+        if (not isinstance(ident, dict) or set(ident) != {"name", "credentials", "actions"}
+                or ident["name"] != "app" or not isinstance(ident["credentials"], list)):
+            raise ValueError
+        cred, = ident["credentials"]
+        if (not isinstance(cred, dict) or set(cred) != {"accessKey", "secretKey"}
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{16,64}", cred["accessKey"])
+                or not re.fullmatch(r"[a-zA-Z0-9_+=/.-]{32,128}", cred["secretKey"])):
+            raise ValueError
+        actions = ident["actions"]
+        if not isinstance(actions, list) or not actions or not all(isinstance(a, str) for a in actions):
+            raise ValueError
+        bucket = actions[0].partition(":")[2]
+        if (access not in S3_ACCESS or not bucket_name(bucket)
+                or sorted(actions) != sorted(s3_actions(bucket, access))):
+            raise ValueError
+    except (OSError, TypeError, ValueError, KeyError, RecursionError):
+        die("invalid private S3 policy. Use `weedduet s3-config`, mode 0600 or 0400 and the correct --s3-access.")
+    return bucket, hashlib.sha256(raw).hexdigest()
+
+
+def private_ip(host):
+    try:
+        addr = ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return any(addr in ipaddress.IPv4Network(cidr) for cidr in
+               ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def s3_bindings(args):
+    seen = {}
+    for mapping in publishes(args):
+        match = re.fullmatch(r"([0-9.]+):([1-9][0-9]{0,4}):(8888|18888|8333)(?:/tcp)?", mapping)
+        if (not match or not private_ip(match[1]) or int(match[2]) > 65535 or match[3] in seen
+                or (match[1], int(match[2])) in seen.values()):
+            die("S3 mode requires distinct private IPv4 bindings, one per service. Use IP:PORT:8888, 18888 and 8333.")
+        seen[match[3]] = (match[1], int(match[2]))
+    if not {"8888", "8333"} <= set(seen):
+        die("S3 mode requires explicit HTTP filer and S3 mappings or the default loopback ports")
+    return seen["8333"]
+
+
+def anonymous_denied(host, port):
+    """Never follow a redirect or forward credentials to test the local gateway."""
+    client = http.client.HTTPConnection(host, port, timeout=3)
+    try:
+        client.request("GET", "/")
+        reply = client.getresponse()
+        return reply.status == 403 and b"<Code>AccessDenied</Code>" in reply.read(4096)
+    finally:
+        client.close()
+
+
+def gateway_ready(host, port):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        try:
+            # A responding gateway must deny immediately. Retry only transport failures.
+            return anonymous_denied(host, port)
+        except (OSError, http.client.HTTPException):
+            time.sleep(1)
+    return False
+
+
+def cmd_s3_check(args):
+    bucket, digest = s3_policy(os.path.expanduser(args.s3_config), args.s3_access)
+    if args.expect_sha256 is not None and digest != args.expect_sha256:
+        die("S3 policy changed. Review the file and regenerate the unit.", 1)
+    if args.probe:
+        host, _, port = args.probe.partition(":")
+        if not private_ip(host) or not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+            die("--probe requires a private IPv4 address and port")
+        if not gateway_ready(host, int(port)):
+            die("could not confirm that S3 denies anonymous listing. Keep clients isolated.", 1)
+    print("Validated S3 configuration for %s (%s)." % (bucket, args.s3_access))
+    return 0
+
+
+def s3_network(spec):
+    # Accept named networks and their fixed-address forms in Podman and Docker.
+    name = r"([A-Za-z0-9][A-Za-z0-9_.-]*)"
+    match = (re.fullmatch(name + r"(?::ip=([0-9.]+))?", spec)
+             or re.fullmatch("name=" + name + r",ip=([0-9.]+)", spec))
+    return bool(match and match[1] != "host" and (match[2] is None or private_ip(match[2])))
+
+
+def validate_s3_paths(args):
+    if not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", args.s3_config):
+        die("use a plain absolute path for the S3 configuration")
+    if os.path.isabs(args.data):
+        if not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", args.data):
+            die("use a plain absolute path for the data directory")
+        storage, policy = map(os.path.realpath, (args.data, args.s3_config))
+        if os.path.commonpath((storage, policy)) == storage:
+            die("keep the S3 credentials outside the server data directory")
+    elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.data):
+        die("use a plain named volume or absolute directory for --data")
+
+
 # ---- containers ----------------------------------------------------------
 
 def peer_addr(peer):
@@ -624,8 +811,12 @@ def peer_addr(peer):
 
 
 def server_args(args):
-    out = ["server", "-dir=/data", "-ip=" + args.ip, "-ip.bind=0.0.0.0", "-filer", "-s3",
+    out = ["server", "-dir=/data", "-ip=" + args.ip, "-ip.bind=0.0.0.0", "-filer",
            "-volume.max=" + str(args.volume_max), "-master.volumeSizeLimitMB=" + str(args.volume_size_limit_mb)]
+    if args.s3_config:
+        out += ["-s3", "-s3.config=" + S3_FILE]
+    else:
+        out.append("-s3=false")
     return out + list(args.server_arg or [])
 
 
@@ -660,12 +851,20 @@ def sync_script(args, fmt="%s"):
 
 
 def publishes(args):
-    return args.publish or ["8888:8888", "18888:18888", "8333:8333"]
+    ports = [8888, 18888] + ([8333] if getattr(args, "s3_config", None) else [])
+    return args.publish or ["127.0.0.1:%d:%d" % (port, port) for port in ports]
+
+
+def s3_volume(args):
+    return args.s3_config + ":" + S3_FILE + (":ro,Z" if sys.platform.startswith("linux") else ":ro")
 
 
 def run_cmds(args):
     name = args.name
-    server = [args.runtime, "run", "-d", "--name", name, "--restart", "always"]
+    # A direct runtime restart cannot revalidate an external credentials file.
+    server = [args.runtime, "run", "-d", "--name", name, "--restart", "no" if args.s3_config else "always"]
+    if args.s3_config:
+        server += ["-v", s3_volume(args)]
     for n in args.network or []:
         server += ["--network", n]
     for p in publishes(args):
@@ -702,10 +901,23 @@ def cmd_up(args):
         return 0
     need_runtime(args)
     for c in (server, sync):
-        r = subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        r = subprocess.run(c, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         if r.returncode != 0:
-            die("%s failed:\n%s" % (" ".join(c[:4]), r.stdout))
+            die("%s failed. Check the runtime and any existing container." % " ".join(c[:4]))
         if c is server:
+            if getattr(args, "s3_config", None):
+                cid = r.stdout.strip()
+                if not re.fullmatch("[a-f0-9]{64}", cid):
+                    die("could not identify the new container. Keep clients isolated and inspect the runtime.", 1)
+                try:
+                    if not gateway_ready(*s3_bindings(args)):
+                        die("cannot confirm anonymous S3 requests are denied. Keep clients isolated.", 1)
+                    # A pull or a slow start can leave time for an unrelated key rotation.
+                    if s3_policy(args.s3_config, args.s3_access)[1] != args.policy_digest:
+                        die("S3 policy changed during startup. Inspect the file before retrying.", 1)
+                except (SystemExit, KeyboardInterrupt, OSError, http.client.HTTPException):
+                    stop_container(args.runtime, args.name, 30, expected_id=cid)
+                    raise
             deadline = time.time() + 90
             while True:
                 try:
@@ -720,7 +932,7 @@ def cmd_up(args):
     return 0
 
 
-def stop_container(runtime, name, grace, remove=True):
+def stop_container(runtime, name, grace, remove=True, expected_id=None):
     """Confirm identity and shutdown. An unavailable runtime is not evidence of a stopped node."""
     def call(*cmd):
         try:
@@ -757,6 +969,8 @@ def stop_container(runtime, name, grace, remove=True):
     if not current:
         return False
     cid, status = current
+    if expected_id is not None and cid != expected_id:
+        die("the server container changed. Keep clients isolated and inspect the runtime.", 1)
     stopped = ("exited", "stopped", "created", "configured")
     if status not in stopped:
         if call("stop", "-t", str(grace), cid).returncode:
@@ -807,12 +1021,21 @@ def cmd_quadlet(args):
     nets = "".join("Network=%s\n" % n for n in args.network or [])
     pubs = "".join("PublishPort=%s\n" % p for p in publishes(args))
     vol = "%s:/data%s" % (args.data, ":Z" if args.data.startswith("/") else "")
+    checks = ""
+    if args.s3_config:
+        vol += "\nVolume=" + s3_volume(args)
+        executable, script = os.path.realpath(sys.executable), os.path.realpath(__file__)
+        if not all(re.fullmatch(r"/[A-Za-z0-9._/@+-]+", p) for p in (script, executable)):
+            die("install Python and weedduet at plain absolute paths before generating the user unit")
+        command = "%s %s s3-check --s3-config %s --s3-access %s --expect-sha256 %s" % (
+            executable, script, args.s3_config, args.s3_access, args.policy_digest)
+        checks = "ExecStartPre=" + command + "\nExecStartPost=" + command + " --probe %s:%d\n" % s3_bindings(args)
     server = (
-        "# Written by weedduet %s. One complete SeaweedFS (master, volume, filer, S3) for this node.\n"
+        "# Written by weedduet %s. One SeaweedFS server for this node.\n"
         "[Unit]\nDescription=weedduet SeaweedFS (%s)\n\n"
         "[Container]\nContainerName=%s\nImage=%s\n%s%sVolume=%s\nExec=%s\n\n"
-        "[Service]\nRestart=always\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
-        % (VERSION, name, name, args.image, nets, pubs, vol, " ".join(server_args(args))))
+        "[Service]\n%sRestart=always\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
+        % (VERSION, name, name, args.image, nets, pubs, vol, " ".join(server_args(args)), checks))
     sync = (
         "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
         "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\nPartOf=%s.service\n\n"
@@ -1049,13 +1272,28 @@ def main():
         p.add_argument("--image", default=os.environ.get("WEEDDUET_IMAGE", DEFAULT_IMAGE))
         p.add_argument("--ip", default="localhost", help="value for `weed server -ip` (default: localhost)")
         p.add_argument("--network", action="append", help="container network, repeatable (default: the runtime's default)")
-        p.add_argument("--publish", action="append", help="port mapping, repeatable (default: 8888, 18888, 8333)")
+        p.add_argument("--publish", action="append", help="repeatable, default loopback for 8888, 18888 and configured S3")
+        p.add_argument("--s3-config", action=Once, help="private S3 application policy created by s3-config")
+        p.add_argument("--s3-access", action=Once, choices=S3_ACCESS, help="expected bucket access. read-write includes DELETE")
         p.add_argument("--volume-max", type=int, default=0, help="maximum number of volumes, 0 = by free disk space")
         p.add_argument("--volume-size-limit-mb", type=int, default=1024)
         p.add_argument("--node-id", help="name used for this node's heartbeat file (default: the host name)")
         p.add_argument("--tick-seconds", type=int, default=5, help="heartbeat interval (default 5)")
         p.add_argument("--server-arg", action="append", help="extra argument for `weed server`, repeatable")
         p.add_argument("--sync-arg", action="append", help="extra argument for `weed filer.sync`, repeatable")
+
+    p = sub.add_parser("s3-config", help="generate one bucket-scoped application identity without overwriting")
+    p.add_argument("--bucket", action=Once, required=True)
+    p.add_argument("--access", action=Once, required=True, choices=S3_ACCESS, help="read-write includes object deletion")
+    p.add_argument("--out", action=Once, required=True, help="new file in a private directory")
+    p.set_defaults(fn=cmd_s3_config)
+
+    p = sub.add_parser("s3-check", help="validate a private S3 file and optionally test anonymous listing denial")
+    p.add_argument("--s3-config", action=Once, required=True)
+    p.add_argument("--s3-access", action=Once, required=True, choices=S3_ACCESS)
+    p.add_argument("--expect-sha256", action=Once, help="require the exact file reviewed during unit generation")
+    p.add_argument("--probe", action=Once, metavar="IP:PORT", help="check that anonymous listing returns S3 AccessDenied")
+    p.set_defaults(fn=cmd_s3_check)
 
     p = sub.add_parser("up", help="start this node: SeaweedFS and the sync that pulls from the peer")
     node(p)
@@ -1141,6 +1379,20 @@ def main():
     if hasattr(args, "name") and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.name):
         ap.error("--name must be a container name")
     if args.cmd in ("up", "quadlet"):
+        if not re.fullmatch(r"[A-Za-z0-9_.:\[\]-]+", args.ip):
+            ap.error("use a single address for --ip")
+        if (args.s3_config is None) != (args.s3_access is None) or args.s3_config == "":
+            ap.error("provide --s3-config and --s3-access together")
+        if args.s3_config:
+            if args.server_arg or not all(s3_network(n) for n in args.network or []):
+                ap.error("S3 mode requires named networks and no host network or extra server arguments")
+            args.s3_config = os.path.abspath(os.path.expanduser(args.s3_config))
+            validate_s3_paths(args)
+            _, args.policy_digest = s3_policy(args.s3_config, args.s3_access)
+            s3_bindings(args)
+        elif (any(re.search(r"(?:^|\s)-+s3(?:$|[.\s=])", arg) for arg in args.server_arg or [])
+              or any(re.search(r"(?:^|:)8333(?:/tcp)?$", mapping) for mapping in args.publish or [])):
+            ap.error("use --s3-config and --s3-access to enable S3")
         if args.tick_seconds < 1 or args.volume_max < 0 or args.volume_size_limit_mb < 1:
             ap.error("--tick-seconds and --volume-size-limit-mb must be positive and --volume-max nonnegative")
     if args.cmd == "verify" and args.max_bytes is not None and not args.read_data:

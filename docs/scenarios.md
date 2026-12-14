@@ -67,9 +67,16 @@ A later [two-VM trial](../test/results/operations.md) used a third observer
 to distinguish stale replication from unreachable filers. The timing tables
 on this page describe the original rigs.
 
+## Authenticated bucket access
+
+Run `make test T=t10` to exercise the [S3 handoff](s3.md). The test
+provisions distinct keys, disconnects the reader, checks signed requests,
+freezes both writers and compares file contents before reopening writes
+on B. The tables below predate this scenario.
+
 ## Not measured
 - SeaweedFS newer than 3.85.
-- The S3 API during the scenarios, files with a TTL, `security.toml`.
+- Multipart uploads, bucket versioning, files with a TTL, `security.toml`.
 - Trees larger than a few thousand files, files larger than 20 MB.
 - Clock skew between the nodes.
 - How many acknowledged writes are lost when a node is killed under load.

@@ -12,20 +12,26 @@ version, the container runtime, and the steps to reproduce.
 
 ## What weedduet protects and what it does not
 
-weedduet starts SeaweedFS with SeaweedFS's defaults, and by default a SeaweedFS
-filer has **no authentication**: anyone who can reach port 8888 can read,
-overwrite and delete every file, and the S3 port accepts anonymous requests
-until identities are configured.
+The filer has **no authentication**. A client with access to port 8888
+can read, overwrite and delete every file. New deployments publish filer
+ports on loopback by default and disable S3. Regenerate existing containers
+and unit files to apply these defaults.
 
-- Publish the ports only where they are needed. `--publish 192.0.2.11:8888:8888`
-  (a documentation address; use your own) binds the filer to the address on
-  the link between the two servers instead of every interface.
-- Allow ports 8888 and 18888 from the peer's address only (firewalld rich rule
-  or nftables). Nothing else needs to cross the link: file data is relayed by
-  the two filers.
-- For anything beyond a private link, give SeaweedFS a `security.toml` (JWT
-  signing keys for the filer, mutual TLS for gRPC) and S3 identities, and mount
-  it with `--server-arg`. weedduet does not generate these yet.
+- Put filer HTTP and gRPC (8888 and 18888) on an encrypted link limited to
+  the two servers. Block the clients at the network boundary. Isolate the
+  container networks and the service account from untrusted processes.
+- Provision [S3 credentials](docs/s3.md) for applications, one key per site.
+  Only expose the gateway to those clients. SigV4 authenticates requests.
+  You still need transport encryption. Neither the CLI nor a private IP
+  configures TLS, packet filtering or authenticated replication.
+- The S3 role controls only requests to that gateway. An administrator,
+  someone with filer access, a compromised peer, a modified image or a
+  container operator can override it. Protect the credential directory
+  and the unit files. Do not submit credentials, command environments or
+  raw server logs with a report. Revoke disclosed keys immediately.
+- `--server-arg` passes arguments to SeaweedFS. It does not mount files.
+  Configure and test any native `security.toml` deployment separately.
+
 - The peer is trusted completely. A compromised peer can rewrite or delete
   every file on this node, as with any replication.
 - `weedduet repair` copies files with the access the filer URL gives it. It

@@ -8,7 +8,7 @@
  | weedduet            |  8888 / 18888   | weedduet            |
  |  weed server        |<--------------->|  weed server        |
  |  master volume      |                 |  master volume      |
- |  filer  s3          |                 |  filer  s3          |
+ |  filer  optional S3 |                 |  filer  optional S3 |
  +---------------------+                 +---------------------+
  | weedduet-sync       |                 | weedduet-sync       |
  |  filer.sync B -> A  |                 |  filer.sync A -> B  |

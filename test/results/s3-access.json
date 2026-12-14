@@ -1,0 +1,129 @@
+{
+  "tool": "weedduet",
+  "guests": 2,
+  "source_sha256": "d84fd5fcb31e35adc749806ea5cba60e73f44f163b062d4e93ea60b7c9716c72",
+  "runtime": "rootless Podman 5.8.2",
+  "os": "Rocky Linux 9.8",
+  "selinux": "Enforcing",
+  "transport": "WireGuard",
+  "started": "2026-12-14T23:06:43+00:00",
+  "steps": [
+    {
+      "event": "configured",
+      "unauthenticated_root": [
+        403,
+        403
+      ],
+      "access": [
+        "read-write",
+        "read-only"
+      ],
+      "distinct_credentials": true,
+      "ro_mounts": true
+    },
+    {
+      "event": "before",
+      "signed_reads_verified": true,
+      "read_only_rejected": [
+        "PUT",
+        "DELETE"
+      ]
+    },
+    {
+      "event": "partition",
+      "writer_put": 200,
+      "reader_get_previous": 200,
+      "reader_get_new": 404,
+      "reader_put": 403,
+      "reader_delete": 403,
+      "check_exit": 1
+    },
+    {
+      "event": "restored",
+      "signed_reads_verified": true,
+      "read_only_rejected": [
+        "PUT",
+        "DELETE"
+      ]
+    },
+    {
+      "event": "verified",
+      "filer_byte_comparison": true
+    },
+    {
+      "event": "s3duet",
+      "status": 0,
+      "requested_page_size": 1,
+      "cli_sha256": "a2a564674c723f025fe1ddaaf2a1baccc62d657b703a6f7f3e04ebb6b8533e61"
+    },
+    {
+      "event": "restored",
+      "signed_reads_verified": true,
+      "read_only_rejected": [
+        "PUT",
+        "DELETE"
+      ]
+    },
+    {
+      "event": "quadlet",
+      "policy_enforced": true
+    },
+    {
+      "event": "policy_edit",
+      "unit_start_refused": true,
+      "server_absent": true
+    },
+    {
+      "event": "restored",
+      "signed_reads_verified": true,
+      "read_only_rejected": [
+        "PUT",
+        "DELETE"
+      ]
+    },
+    {
+      "event": "verified",
+      "filer_byte_comparison": true
+    },
+    {
+      "event": "approved_file_restored",
+      "policy_enforced": true
+    },
+    {
+      "event": "verified",
+      "filer_byte_comparison": true
+    },
+    {
+      "event": "frozen",
+      "writer_key_revoked": true,
+      "put": [
+        403,
+        403
+      ],
+      "delete": [
+        403,
+        403
+      ]
+    },
+    {
+      "event": "verified",
+      "filer_byte_comparison": true
+    },
+    {
+      "event": "handoff",
+      "access": [
+        "read-only",
+        "read-write"
+      ],
+      "revoked_old_keys": 2,
+      "reader_put": 403,
+      "reader_delete": 403,
+      "writer_put": 200,
+      "matching_objects": [
+        3,
+        3
+      ]
+    }
+  ],
+  "finished": "2026-12-14T23:10:52+00:00"
+}

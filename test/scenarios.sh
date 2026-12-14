@@ -1,6 +1,6 @@
 #!/bin/bash
 # Failure scenarios for weedduet. Every number printed here was measured by this run.
-# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t09)
+# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t10)
 set -u
 cd "$(dirname "$0")/.." || exit 2
 . test/lib.sh
@@ -173,6 +173,8 @@ t08() { echo "== t08 node B run by systemd (Podman Quadlet)"
   [ "$CT" = podman ] || { echo "  skipped: Quadlet is a Podman feature"; return 0; }
   # the generated units are started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
   [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
+  systemctl --user show-environment >/dev/null 2>&1 ||
+    { echo "  skipped: no systemd user session"; return 0; }
   local t
   ct_rm 30 ${RIG}-b-sync ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
@@ -202,11 +204,54 @@ t09() { echo "== t09 offline bundle: save the image, check it, load it"
   check "verify says IDENTICAL (the nodes kept running)" $W verify --wait 60
 }
 
+# Preserve the volume, replace only the named test process and issue a fresh key.
+rotate_test_gateway() {
+  local side=$1 port=$2 access=$3 file="$WORK/app-$1"
+  $W down --name "$RIG-$side" --data "$RIG-$side-data" >/dev/null &&
+    mv "$file.json" "$file.old" &&
+    $W s3-config --bucket orders --access "$access" --out "$file.json" &&
+    node_up "$side" --publish "127.0.0.1:$port:8333" --s3-config "$file.json" --s3-access "$access" &&
+    wait_sync
+}
+
+t10() { echo "== t10 S3 credentials and one bucket writer"
+  local s3a=${WEEDDUET_TEST_S3_A:-18333} s3b=${WEEDDUET_TEST_S3_B:-28333}
+  rig_down
+  $W s3-config --bucket orders --access read-write --out "$WORK/app-a.json" &&
+    $W s3-config --bucket orders --access read-only --out "$WORK/app-b.json" || { bad "S3 credentials"; return 1; }
+  setup_networks || { bad "S3 networks"; return 1; }
+  node_up a --publish "127.0.0.1:$s3a:8333" --s3-config "$WORK/app-a.json" --s3-access read-write &&
+    node_up b --publish "127.0.0.1:$s3b:8333" --s3-config "$WORK/app-b.json" --s3-access read-only &&
+    wait_sync || { bad "authenticated pair"; return 1; }
+  # Provision the bucket on the private filer. Neither S3 identity is an administrator.
+  curl -fsS -m 20 -X POST "$A/buckets/orders/" >/dev/null || { bad "bucket"; return 1; }
+  python3 test/s3_client.py before "$WORK" "$s3a" "$s3b" || { bad "S3 before cut"; return 1; }
+  ok "separate keys, denied anonymous and off-scope requests, one writer and a matching binary object"
+  partition || { bad "partition"; return 1; }
+  if python3 test/s3_client.py cut "$WORK" "$s3a" "$s3b"; then
+    ok "isolated B still reads the old object but cannot write or delete"
+  else bad "S3 during cut"; fi
+  heal && wait_sync || { bad "reconnect"; return 1; }
+  python3 test/s3_client.py restored "$WORK" "$s3a" "$s3b" || { bad "S3 after cut"; return 1; }
+  ok "both objects match after reconnect and B remains read-only"
+  # A planned handoff only. Do not open B while A can still write or the two copies differ.
+  rotate_test_gateway a "$s3a" read-only &&
+    python3 test/s3_client.py frozen "$WORK" "$s3a" "$s3b" &&
+    $W verify --path /buckets/orders --read-data --max-bytes 1000000 --wait 60 ||
+    { bad "stop the old writer and compare the two copies"; return 1; }
+  ok "A's old key is revoked, both S3 endpoints reject writes and deletes and both files match"
+  rotate_test_gateway b "$s3b" read-write &&
+    python3 test/s3_client.py handoff "$WORK" "$s3a" "$s3b" ||
+    { bad "S3 operator handoff"; return 1; }
+  ok "B is the only application writer, both old keys are refused and the new object reaches A"
+  check "compare all three filer payloads" $W verify --path /buckets/orders --read-data --max-bytes 1000000 --wait 60
+}
+
 echo "weedduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 # what exactly was tested: tool, runtime, host, image id and digest, the SeaweedFS inside the image
 $W version | sed 's/^/  /'
 rig_up || { echo "rig failed"; exit 2; }
-[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09
+[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10
 for t in "$@"; do "$t"; done
 echo "== result: $PASS ok, $FAIL failed, $SECONDS s"
 [ "${KEEP:-0}" = 1 ] || rig_down

@@ -1,7 +1,7 @@
 {
   "engine": "seaweedfs",
   "tool": "weedduet",
-  "started": "2026-12-14T17:56:42+00:00",
+  "started": "2026-12-14T23:11:17+00:00",
   "guests": 2,
   "os": "Rocky Linux 9.8",
   "runtime": "rootless Podman 5.8.2",
@@ -21,7 +21,7 @@
       "check": {
         "healthy": true,
         "metrics": {
-          "heartbeat_age_seconds": 0
+          "heartbeat_age_seconds": 1
         },
         "nodes": {
           "a": true,
@@ -86,7 +86,7 @@
       "boot_id_changed": true
     }
   ],
-  "source_sha256": "8895b3e984b32e100035a4a86b2034ce43207c100f3cde8a62f4ba5e886aa0d0",
+  "source_sha256": "d84fd5fcb31e35adc749806ea5cba60e73f44f163b062d4e93ea60b7c9716c72",
   "sync_restarted_with_server": true,
-  "finished": "2026-12-14T18:03:38+00:00"
+  "finished": "2026-12-14T23:16:30+00:00"
 }

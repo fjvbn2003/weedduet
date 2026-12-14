@@ -42,63 +42,48 @@ jobs:
           done
           exit $rc
 
-      - name: shellcheck
-        run: |
-          shellcheck --version
-          # test/lib.sh is sourced and has no shebang, hence --shell=bash.
-          # Only error-level findings fail the job; warnings and notes are
-          # printed below for information.
-          git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=error
-          echo "--- warnings and notes (do not fail the job) ---"
-          git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=style --format=gcc || true
+      - name: ShellCheck
+        run: git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=warning
 
       - name: Offline regression tests
         run: make unit
 
   scenarios:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: scenarios (${{ matrix.runtime }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runtime: docker, os: ubuntu-latest }
+          - { runtime: podman, os: ubuntu-24.04 }
+    env:
+      WEEDDUET_RUNTIME: ${{ matrix.runtime }}
+      WEEDDUET_IMAGE: docker.io/chrislusf/seaweedfs:3.85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Pull the SeaweedFS image
-        # The log header and the bundle scenario (t09) need the image to be
-        # present before the first container starts.
         run: |
-          docker version --format 'docker {{.Server.Version}}'
-          docker pull docker.io/chrislusf/seaweedfs:3.85
-          docker image inspect docker.io/chrislusf/seaweedfs:3.85 --format '{{.Id}} {{index .RepoDigests 0}}'
+          "$WEEDDUET_RUNTIME" --version
+          "$WEEDDUET_RUNTIME" pull "$WEEDDUET_IMAGE"
+          "$WEEDDUET_RUNTIME" image inspect "$WEEDDUET_IMAGE" --format '{{.Id}} {{index .RepoDigests 0}}'
 
-      - name: Failure scenarios (two nodes as containers, Docker)
-        # KEEP=1 leaves the containers running so that their logs can be
-        # collected when a scenario fails. t08 (Quadlet) skips itself with Docker.
-        env:
-          WEEDDUET_RUNTIME: docker
-          KEEP: "1"
+      - name: Two-node failure scenarios and S3 access
         run: |
-          mkdir -p "$RUNNER_TEMP/logs"
           set -o pipefail
-          test/scenarios.sh 2>&1 | tee "$RUNNER_TEMP/logs/scenarios.log"
+          test/scenarios.sh 2>&1 | tee "$RUNNER_TEMP/scenarios.log"
 
-      - name: Collect logs
-        if: failure() || cancelled()
-        run: |
-          mkdir -p "$RUNNER_TEMP/logs"
-          for dir in .work/wd-*; do
-            id=${dir##*/}
-            [[ -d $dir && $id =~ ^wd-[0-9a-f]{24}$ ]] || continue
-            for suffix in a b a-sync b-sync; do
-              docker logs "$id-$suffix" > "$RUNNER_TEMP/logs/$id-$suffix.log" 2>&1 || true
-            done
-          done
-
-      - name: Upload logs
+      # The temporary test directory includes disposable private keys.
+      # Only retain the console transcript, never the directory or raw service logs.
+      - name: Upload scenario transcript
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scenario-logs
-          path: ${{ runner.temp }}/logs
+          name: scenario-logs-${{ matrix.runtime }}
+          path: ${{ runner.temp }}/scenarios.log
           if-no-files-found: warn
           retention-days: 14

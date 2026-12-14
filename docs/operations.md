@@ -2,7 +2,7 @@
 
 [Rolling reboot on two guests](../test/results/operations.md#rolling-reboot) · [Observations](../test/results/rolling-reboot.json)
 
-[한국어](operations.ko.md) · [Quick start](../README.md#quick-start) · [Security](../SECURITY.md)
+[한국어](operations.ko.md) · [Quick start](../README.md#quick-start) · [Security](../SECURITY.md) · [S3 access and handoff](s3.md)
 
 ## Is replication healthy?
 

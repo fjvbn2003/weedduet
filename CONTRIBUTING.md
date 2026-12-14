@@ -33,6 +33,11 @@ Run one suite at a time because the ports and subnets are shared.
 test/scenarios.sh t01
 ```
 
+For gateway or startup changes also run [`make test T=t10`](docs/s3.md).
+A directory retained with `KEEP=1` can contain disposable S3 credentials.
+Review the console output before sharing it. Never attach policy files or
+raw service logs.
+
 ### Cleaning up after a test
 
 Each local run prints a random ID. It uses the ID for container and network

@@ -46,6 +46,31 @@ between the two rigs](https://github.com/fjvbn2003/duet-lab/blob/main/docs/valid
 ./duet-lab run seaweedfs --json evidence.json --report report.html
 ```
 
+## One S3 writer
+
+[Raw observations](s3-access.json) · [Repeat the drill](../../docs/s3.md) · [한국어 절차](../../docs/s3.ko.md)
+
+In a separate run, the two Rocky hosts used WireGuard and distinct S3
+keys. We signed the requests to each gateway with its own key. A wrote a
+second object while disconnected. B could still read the first, returned
+404 for the second and denied PUT and DELETE with 403. We reconnected,
+verified both file bodies and compared the bucket with
+[s3duet](https://github.com/fjvbn2003/s3duet) using one key per page.
+
+We moved both services to Quadlet. Changing a single newline in the
+approved B policy prevented the server from starting. After restoring
+the original file we replaced A's key with a read-only key and confirmed
+that both gateways denied writes and deletes. Only then did we issue
+a writer key to B. Both previous keys were refused and all three objects
+matched on both sides. The filer interfaces were confined to the test link.
+S3 permissions apply only at the gateways.
+
+The full single-host suite, including the [S3 scenario](../scenarios.sh),
+passed 44 checks on Rocky Linux 9.8 with rootless Podman 5.8.2 and 40
+on Ubuntu 24.04 with Docker 29.1.3. The four Quadlet assertions require
+Podman. The handoff alone passed all six checks on Ubuntu with rootless
+Podman 4.9.3 and on macOS with Docker 29.7.2.
+
 ## Rolling reboot
 
 [Machine-readable observations and source hashes](rolling-reboot.json)

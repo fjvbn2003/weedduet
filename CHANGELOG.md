@@ -7,6 +7,16 @@ release may change behaviour.
 
 ## [Unreleased]
 
+### Changes to network defaults
+
+- **Breaking**. Publish the filer on loopback by default. Disable S3 unless
+  configured. Existing containers and units need to be recreated. Specify
+  both private filer mappings for a two-host deployment.
+- Add `s3-config` and `s3-check`, a bucket-scoped read-only or read-write
+  gateway and Quadlet startup checks. Deny extra server arguments in S3 mode.
+  [Rehearse a handoff](docs/s3.md) with `make test T=t10`.
+- Run the integration suite with Docker and Podman in GitHub Actions.
+
 - Keep the directory created for the first local filer log out of a root
   comparison or repair. Preserve user topics, ordinary empty directories,
   file/directory conflicts and explicit `--path /topics` checks.

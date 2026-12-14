@@ -2,14 +2,14 @@
 
 [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md) · [S3 access and handoff](docs/s3.md)
 
 [Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs) · [Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
 
-**Keep a local copy of your files at two sites with SeaweedFS.** Each
-site can read and write during an outage. When the link returns, compare
-both file trees, preview conflicts and cap the number of paths a repair can
-touch. Run the pair with rootless Podman or Docker.
+**Keep files readable at two sites with SeaweedFS.** Give one site
+[S3 write access](docs/s3.md). After an outage, compare file contents,
+preview conflicts and limit how much a repair can change. Run the pair
+with rootless Podman or Docker.
 
 weedduet is one Python file (standard library only) that
 
@@ -134,17 +134,21 @@ fact.
 
 Both servers need Podman (tested with 4.9.3 and 5.8.2) or
 Docker (measured with 29.7.2), Python 3.6 or later (measured with 3.9), and
-the SeaweedFS image. Ports 8888 and 18888 must be reachable from the other
-server; nothing else crosses the link.
+the SeaweedFS image. By default, the filer binds to loopback and S3 is
+off. Substitute the addresses on your encrypted, private link below.
+Allow only the peer through each firewall on TCP 8888 and 18888. Prepare
+a data directory writable by the service account on each host.
 
 ```sh
 # on node-a
-bin/weedduet up --peer node-b --data /srv/weedduet
+bin/weedduet up --peer 10.52.0.2 --data /srv/weedduet --node-id node-a \
+  --publish 10.52.0.1:8888:8888 --publish 10.52.0.1:18888:18888
 # on node-b
-bin/weedduet up --peer node-a --data /srv/weedduet
+bin/weedduet up --peer 10.52.0.1 --data /srv/weedduet --node-id node-b \
+  --publish 10.52.0.2:8888:8888 --publish 10.52.0.2:18888:18888
 
 # from anywhere that reaches both filers
-export WEEDDUET_A_URL=http://node-a:8888 WEEDDUET_B_URL=http://node-b:8888
+export WEEDDUET_A_URL=http://10.52.0.1:8888 WEEDDUET_B_URL=http://10.52.0.2:8888
 bin/weedduet status
 bin/weedduet verify --wait 60
 ```
@@ -165,10 +169,10 @@ The rig publishes the two filers on local ports.)
 The default runtime is Podman. For Docker pass `--runtime docker` or set
 `WEEDDUET_RUNTIME=docker`.
 
-Applications use the filer (`http://node:8888`) or S3 (`http://node:8333`) of
-whichever node they like. Put a virtual IP or a load balancer in front if they
-should not care which one. A walk-through with addresses, firewall rules and
-the generated unit files is in [examples/](examples/README.md).
+Anyone who reaches the filer can modify and delete files. For clients,
+[configure authenticated S3 access](docs/s3.md) and expose only port 8333
+to them. Write access includes deletion. Keep the second gateway read-only
+through an outage. See the [deployment examples](examples/README.md).
 
 ### Servers without internet access
 
@@ -204,7 +208,8 @@ and verified identical trees on Ubuntu 24.04 with Podman 4.9.3 and
 Rocky Linux 9.8 with Podman 5.8.2.
 
 ```sh
-bin/weedduet quadlet --peer node-b --data /srv/weedduet   # writes ~/.config/containers/systemd/*.container
+bin/weedduet quadlet --peer 10.52.0.2 --data /srv/weedduet --node-id node-a \
+  --publish 10.52.0.1:8888:8888 --publish 10.52.0.1:18888:18888
 systemctl --user daemon-reload
 systemctl --user start weedduet weedduet-sync
 loginctl enable-linger "$USER"     # without this the containers stop when you log out
@@ -233,6 +238,8 @@ To try a partition on a disposable pair, run
 |---|---|
 | `up --peer HOST` | Starts this node: one container with SeaweedFS, one that pulls the peer's changes and writes a heartbeat. `--dry-run` prints the two `run` lines. |
 | `quadlet --peer HOST` | Writes the same two containers as Podman Quadlet units. |
+| `s3-config --bucket NAME --access MODE --out FILE` | Generate a private key pair and policy for one bucket in a new file. |
+| `s3-check --s3-config FILE --s3-access MODE` | Validate the file and access mode. Add `--probe IP:PORT` to check that anonymous listing is denied. |
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
 | `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
@@ -244,7 +251,7 @@ To try a partition on a disposable pair, run
 | `--version` | Prints `weedduet 0.1.0`. |
 
 `up` and `quadlet` take `--data` (named volume or host directory), `--publish`
-(port mappings, default 8888, 18888, 8333), `--network`, `--image`,
+(loopback 8888 and 18888 by default, plus 8333 when S3 is configured), `--network`, `--image`,
 `--server-arg` / `--sync-arg` (passed to `weed server` / `weed filer.sync`),
 `--node-id` and `--tick-seconds`. `up`, `down`, `version`, `bundle` and `load`
 take `--runtime podman|docker`.
@@ -320,12 +327,12 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 - **The other node's copy lags.** Milliseconds in normal operation. After a
   reconnect it took between 0.3 s and 26.4 s in the tests until both sides
   were identical again.
-- **Still untested** — SeaweedFS newer than 3.85, the S3 API during the scenarios, files with TTL,
+- **Still untested** — SeaweedFS newer than 3.85, multipart uploads, bucket versioning, files with TTL,
   SeaweedFS with `security.toml`, clock skew, trees larger than a few thousand
-  files, files larger than 20 MB, rootless Docker, Podman on arm64, Docker on
-  x86_64 outside the CI runner, a bundle made with one runtime and loaded with
+  files, files larger than 20 MB, rootless Docker, Podman on arm64,
+  a bundle made with one runtime and loaded with
   the other.
-- **No authentication by default.** See [SECURITY.md](SECURITY.md) before
+- **The filer is unauthenticated.** See [SECURITY.md](SECURITY.md) before
   exposing any port.
 - With Podman, `weed server` did not stop within 30 s of SIGTERM in these
   tests; the runtime then killed it. (With Docker an idle node stopped by

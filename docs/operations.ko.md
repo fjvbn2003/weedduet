@@ -2,7 +2,7 @@
 
 [두 VM 순차 재부팅 결과](../test/results/operations.md#rolling-reboot) · [관찰 기록](../test/results/rolling-reboot.json)
 
-[English](operations.md) · [빠른 시작](../README.ko.md#빠른-시작) · [보안](../SECURITY.md)
+[English](operations.md) · [빠른 시작](../README.ko.md#빠른-시작) · [보안](../SECURITY.md) · [S3 쓰기 권한과 인계](s3.ko.md)
 
 ## 복제가 정상인지 확인하기
 

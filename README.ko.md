@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md) · [S3 쓰기 권한과 인계](docs/s3.ko.md)
 
 [데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko) · [백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
 
-**두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 회선이 끊겨도 각자 읽고 씁니다.**
-연결이 돌아오면 두 파일 트리를 비교하고 충돌을 미리 확인할 수 있습니다.
-복구 작업으로 바꿀 수 있는 경로 수도 제한할 수 있습니다.
+**두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 연결이 끊겨도 로컬에서 읽습니다.**
+[S3 쓰기 권한](docs/s3.ko.md)을 한쪽에만 주고, 장애 후 두 사본을 바이트 단위로
+비교하세요. 복구 전에 변경 경로와 전송량을 제한할 수 있습니다.
 루트리스 Podman 또는 Docker에서 실행합니다.
 
 weedduet 은 파이썬 파일 하나(표준 라이브러리만 사용)이고, 다음 일을 합니다.
@@ -129,17 +129,21 @@ x86_64 Podman 의 수치는 0.1.0 을 공개한 뒤에 다시 잰 값입니다. 
 ## 빠른 시작
 
 두 서버에 Podman(4.9.3 및 5.8.2에서 검증) 또는 Docker(29.7.2에서 검증),
-Python 3.6 이상(3.9 로 실측), SeaweedFS 이미지가 있어야 합니다. 상대 서버에서
-8888 과 18888 포트에 닿을 수 있어야 하고, 그 밖의 포트는 회선을 건너지 않습니다.
+Python 3.6 이상(3.9에서 검증), SeaweedFS 이미지가 있어야 합니다.
+기본 설정은 로컬 루프백에서만 파일러를 열고 S3를 끕니다. 아래 두 IP를 각자
+암호화한 전용망 주소로 바꾸고, 양쪽 방화벽에서 상대 서버만 8888·18888에
+접속할 수 있게 하세요. 서비스 계정이 쓸 수 있는 데이터 디렉터리를 준비합니다.
 
 ```sh
 # node-a 에서
-bin/weedduet up --peer node-b --data /srv/weedduet
+bin/weedduet up --peer 10.52.0.2 --data /srv/weedduet --node-id node-a \
+  --publish 10.52.0.1:8888:8888 --publish 10.52.0.1:18888:18888
 # node-b 에서
-bin/weedduet up --peer node-a --data /srv/weedduet
+bin/weedduet up --peer 10.52.0.1 --data /srv/weedduet --node-id node-b \
+  --publish 10.52.0.2:8888:8888 --publish 10.52.0.2:18888:18888
 
 # 두 filer 에 모두 닿는 곳에서
-export WEEDDUET_A_URL=http://node-a:8888 WEEDDUET_B_URL=http://node-b:8888
+export WEEDDUET_A_URL=http://10.52.0.1:8888 WEEDDUET_B_URL=http://10.52.0.2:8888
 bin/weedduet status
 bin/weedduet verify --wait 60
 ```
@@ -160,10 +164,10 @@ IDENTICAL
 기본 런타임은 Podman 입니다. Docker 를 쓰려면 `--runtime docker` 를 주거나
 `WEEDDUET_RUNTIME=docker` 를 설정합니다.
 
-애플리케이션은 어느 노드든 filer(`http://node:8888`)나 S3(`http://node:8333`)를
-쓰면 됩니다. 어느 노드인지 신경 쓰지 않게 하려면 앞에 가상 IP 나 로드밸런서를
-두십시오. 주소, 방화벽 규칙, 생성된 유닛 파일까지 따라가는 예시는
-[examples/](examples/README.md) 에 있습니다.
+파일러는 인증 없이 파일을 수정하고 삭제할 수 있습니다. 애플리케이션에는
+[인증된 S3 접속 방법](docs/s3.ko.md)을 사용하고 포트 8333만 허용하세요.
+쓰기 권한에는 삭제도 포함됩니다. 장애 중에는 읽기 노드에 쓰기를 열지 않습니다.
+[배포 예시](examples/README.md)도 참고하세요.
 
 ### 인터넷이 없는 서버
 
@@ -198,7 +202,8 @@ Ubuntu 24.04의 Podman 4.9.3과 Rocky Linux 9.8의 Podman 5.8.2에서
 `t08`로 두 서비스의 기동, 양방향 파일 복제와 트리 일치를 확인했습니다.
 
 ```sh
-bin/weedduet quadlet --peer node-b --data /srv/weedduet   # ~/.config/containers/systemd/*.container 를 씁니다
+bin/weedduet quadlet --peer 10.52.0.2 --data /srv/weedduet --node-id node-a \
+  --publish 10.52.0.1:8888:8888 --publish 10.52.0.1:18888:18888
 systemctl --user daemon-reload
 systemctl --user start weedduet weedduet-sync
 loginctl enable-linger "$USER"     # 켜지 않으면 로그아웃할 때 컨테이너가 함께 멈춥니다
@@ -227,6 +232,8 @@ bin/weedduet check --prometheus --max-age-seconds 30
 |---|---|
 | `up --peer HOST` | 이 노드를 띄웁니다. SeaweedFS 컨테이너 하나, 상대의 변경을 당겨 오면서 심박을 쓰는 컨테이너 하나입니다. `--dry-run` 은 `run` 두 줄을 찍기만 합니다. |
 | `quadlet --peer HOST` | 같은 컨테이너 둘을 Podman Quadlet 유닛으로 씁니다. |
+| `s3-config --bucket NAME --access MODE --out FILE` | 새 비공개 파일에 버킷 한 개의 키와 권한을 생성합니다. |
+| `s3-check --s3-config FILE --s3-access MODE` | 파일과 권한을 검사합니다. `--probe IP:PORT`를 추가하면 익명 목록 조회 거부도 확인합니다. |
 | `down` | 컨테이너 둘과 동기화 컨테이너의 익명 볼륨을 지웁니다. 데이터 볼륨이나 디렉터리는 남습니다. |
 | `check [--json] [--max-age-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `status` | 두 filer 를 확인한 뒤, 노드마다 표시 파일을 쓰고 반대쪽에 도착하는 시간을 잽니다. 정상이면 0, 아니면 1 로 끝납니다. |
@@ -238,7 +245,7 @@ bin/weedduet check --prometheus --max-age-seconds 30
 | `--version` | `weedduet 0.1.0` 을 찍습니다. |
 
 `up` 과 `quadlet` 은 `--data`(이름 있는 볼륨 또는 호스트 디렉터리),
-`--publish`(포트 매핑, 기본 8888·18888·8333), `--network`, `--image`,
+`--publish`(기본은 루프백 8888·18888, S3 설정 시 8333 추가), `--network`, `--image`,
 `--server-arg` / `--sync-arg`(`weed server` / `weed filer.sync` 에 그대로 전달),
 `--node-id`, `--tick-seconds` 를 받습니다. `up`, `down`, `version`, `bundle`,
 `load` 는 `--runtime podman|docker` 를 받습니다.
@@ -313,11 +320,11 @@ Podman 대 Docker 의 비교로 읽지 마십시오. 두 호스트는 거의 모
 - **상대 노드의 사본은 늦습니다.** 평상시에는 밀리초 단위입니다. 다시 연결된
   뒤 양쪽이 같아질 때까지는 시험에서 0.3초에서 26.4초가 걸렸습니다.
 - **아직 검증하지 않은 범위**에는 3.85 보다 새로운
-  SeaweedFS, 시나리오 도중의 S3 API, TTL 이 걸린 파일, `security.toml` 을 켠
+  SeaweedFS, 멀티파트 업로드와 버킷 버전 관리, TTL 이 걸린 파일, `security.toml` 을 켠
   SeaweedFS, 시계 어긋남, 파일 수천 개를 넘는 트리, 20 MB 보다 큰 파일, rootless
-  Docker, arm64 의 Podman, CI 러너 밖에서의 x86_64 Docker, 한 런타임으로 만든
+  Docker, arm64 의 Podman, 한 런타임으로 만든
   묶음을 다른 런타임으로 올리는 일이 포함됩니다.
-- **기본 설정에는 인증이 없습니다.** 포트를 열기 전에
+- **파일러에는 인증이 없습니다.** 포트를 열기 전에
   [SECURITY.md](SECURITY.md) 를 읽어 주십시오.
 - Podman 에서 `weed server` 는 SIGTERM 을 받고 30초 안에 멈추지 않아 런타임이
   강제 종료했습니다. (Docker 에서는 쉬고 있는 노드를 한 번 쟀는데 10.2초 만에
