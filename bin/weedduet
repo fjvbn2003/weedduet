@@ -167,6 +167,7 @@ class MissingScope(FileNotFoundError):
 def walk(base, root, workers=8):
     """Map of path -> (kind, size, signature, mtime) for everything under root."""
     tree = {}
+    system_log = False
     scope = root.rstrip("/") or "/"
 
     def read_directory(path):
@@ -185,6 +186,8 @@ def walk(base, root, workers=8):
                 for e in entries:
                     p = e["FullPath"]
                     if is_local(p):
+                        if p == "/topics/.system" and type(e.get("Mode")) is int and e["Mode"] & MODE_DIR:
+                            system_log = True
                         continue
                     if (type(e.get("Mode", 0)) is not int or type(e.get("FileSize", 0)) is not int
                             or e.get("FileSize", 0) < 0 or not isinstance(e.get("Mtime", ""), str)):
@@ -196,6 +199,11 @@ def walk(base, root, workers=8):
                         if "FileSize" not in e:
                             raise OSError("missing size for %s" % p)
                         tree[p] = ("file", e["FileSize"], entry_sig(e), e.get("Mtime", ""))
+    # The filer creates /topics with its first local metadata flush. Its
+    # peer need not have flushed yet. Mark this directory only if a full
+    # walk saw .system and no application children at all.
+    if scope == "/" and system_log and "/topics" in tree and not any(p.startswith("/topics/") for p in tree):
+        tree["/topics"] = ("dir", 0, "system-log-only", tree["/topics"][3])
     return tree
 
 
@@ -228,15 +236,20 @@ def compare(a, b, root):
         present = ta if ta is not None else tb
         present[root.rstrip("/")] = ("dir", 0, "", "")
         ta, tb = ta or {}, tb or {}
+    # Keep the entry for a file/directory conflict, for an explicitly
+    # requested scope, and for empty directories created by a user.
+    for here, there in ((ta, tb), (tb, ta)):
+        if "/topics" not in there and here.get("/topics", ())[:3] == ("dir", 0, "system-log-only"):
+            del here["/topics"]
     return ta, tb, diff_trees(ta, tb)
 
 
 def compare_wait(a, b, root, wait):
     """Compare until the trees match or `wait` seconds pass (replication may be catching up)."""
-    deadline = time.time() + wait
+    deadline = time.monotonic() + wait
     while True:
         ta, tb, d = compare(a, b, root)
-        if not any(d) or time.time() >= deadline:
+        if not any(d) or time.monotonic() >= deadline:
             return ta, tb, d
         time.sleep(1)
 

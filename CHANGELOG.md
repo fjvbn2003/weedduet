@@ -7,6 +7,10 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Keep the directory created for the first local filer log out of a root
+  comparison or repair. Preserve user topics, ordinary empty directories,
+  file/directory conflicts and explicit `--path /topics` checks.
+
 - Isolate test containers, volumes, networks and files by run. `make clean`
   lists runs. Use `make clean RUN=<run-id>` to remove one inactive run.
 

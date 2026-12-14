@@ -69,7 +69,12 @@ class Filer(http.server.BaseHTTPRequestHandler):
             return
         if getattr(self.server, "changing", False):
             self.server.listing["Entries"][0]["Mtime"] = str(time.monotonic())
-        if "/.weedduet/tick/" in self.path:
+        if self.path.startswith("/topics/?"):
+            if not hasattr(self.server, "topics"):
+                self.send_error(404)
+                return
+            body = {"Path": "/topics", "Entries": self.server.topics}
+        elif "/.weedduet/tick/" in self.path:
             entries = [{"FullPath": "/.weedduet/tick/tick-" + n,
                         "Mtime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age))}
                        for n, age in self.server.ages.items()]
@@ -133,6 +138,53 @@ class Pair(unittest.TestCase):
     def test_verify_never_certifies_a_filer_against_itself(self):
         self.b.url = self.a.url + "/"
         self.assertNotEqual(self.cli("verify").returncode, 0)
+
+    @staticmethod
+    def system_log(server):
+        server.listing["Entries"] = [{"FullPath": "/topics", "Mode": 1 << 31}]
+        server.topics = [{"FullPath": "/topics/.system", "Mode": 1 << 31}]
+
+    def test_local_system_log_parent_alone_is_neither_replication_drift_nor_a_repair(self):
+        for filer, other in ((self.a, self.b), (self.b, self.a)):
+            other.listing["Entries"] = None
+            with self.subTest(side=filer.url):
+                self.system_log(filer)
+                p = self.cli("verify", "--json", "--read-data")
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                for key in ("only_a", "only_b", "kind_mismatch"):
+                    self.assertFalse(json.loads(p.stdout)[key])
+                p = self.cli("repair", "--dry-run", "--wait", "0", "--settle", "0")
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn("nothing to repair", p.stdout)
+                self.assertNotIn("/topics", p.stdout)
+                self.assertEqual(self.a.writes + self.b.writes, 0)
+                filer.listing["Entries"] = None
+                del filer.topics
+
+    def test_user_topics_and_empty_directories_remain_visible(self):
+        self.system_log(self.a)
+        self.a.topics.append({"FullPath": "/topics/orders", "FileSize": 0})
+        p = self.cli("verify", "--json")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["only_a"], ["/topics", "/topics/orders"])
+        for entries in ([], [{"FullPath": "/topics/.system", "Mode": 0}]):
+            self.a.topics = entries
+            p = self.cli("verify", "--json")
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertEqual(json.loads(p.stdout)["only_a"], ["/topics"])
+
+    def test_explicit_topics_scope_and_file_directory_conflicts_are_not_hidden(self):
+        self.system_log(self.a)
+        p = self.cli("verify", "--path", "/topics", "--json")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["only_a"], ["/topics"])
+        self.b.listing["Entries"] = [{"FullPath": "/topics", "FileSize": 0}]
+        p = self.cli("verify", "--json")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["kind_mismatch"], ["/topics"])
+        p = self.cli("repair", "--dry-run", "--wait", "0", "--settle", "0")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("SKIP  /topics", p.stdout)
 
     def test_invalid_directory_listing_is_not_an_empty_tree(self):
         for invalid in ({}, {"Entries": [{"FullPath": "/../other"}]},

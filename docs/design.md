@@ -99,6 +99,12 @@ and repeated or stalled pages. An explicit directory missing on both
 filers is an error. Missing on only one side, the directory itself is
 included even if it is empty. The tool excludes `/topics/.system/` and
 `/.weedduet/`, which hold local change logs, heartbeats and test markers.
+SeaweedFS 3.85 [stores the filer log below /topics/.system/log](https://github.com/seaweedfs/seaweedfs/blob/3.85/weed/filer/topics.go).
+One side may create the parent first. On a whole-tree scan, if only one
+filer has `/topics` and its only child is the `.system` directory, omit
+that parent from the difference and the repair plan. Keep walking every
+other topic and reporting empty directories, explicit scopes and kind
+conflicts. A plain empty `/topics` without the local log is still compared.
 
 A repair preview skips the write probes. With a real repair the tool checks
 both directions unless `--force` is set. It compares twice and refuses a

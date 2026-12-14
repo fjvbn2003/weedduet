@@ -74,6 +74,15 @@ Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
 
+## Comparing topics
+
+If just one filer has written its first local metadata log, the directory
+`/topics` may exist only on that side. A root comparison excludes the
+parent only if the entire listing contains just the `.system` directory.
+To check for the parent itself, use `verify --path /topics`. A user topic
+or a conflicting file is still visible in a root comparison. Never copy
+the filer's internal log to resolve a difference.
+
 ## Verify the actual files
 
 A successful directory listing alone cannot prove recoverability. During
