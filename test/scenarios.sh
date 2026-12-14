@@ -173,20 +173,19 @@ t08() { echo "== t08 node B run by systemd (Podman Quadlet)"
   [ "$CT" = podman ] || { echo "  skipped: Quadlet is a Podman feature"; return 0; }
   # the generated units are started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
   [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
-  local q=$HOME/.config/containers/systemd t
+  local t
   ct_rm 30 ${RIG}-b-sync ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
-  $W quadlet $(node_opts b) --out "$q" >/dev/null
-  systemctl --user daemon-reload
-  if systemctl --user start ${RIG}-b.service ${RIG}-b-sync.service; then ok "systemd started the two generated units"; else bad "units did not start: $(systemctl --user status ${RIG}-b-sync.service 2>&1 | tail -3)"; fi
+  $W quadlet $(node_opts b) --out "$WORK/quadlet" >/dev/null || { bad "generate Quadlet"; return 1; }
+  python3 test/sandbox.py link "$WORK" "$$" "$RIG-b" "$RIG-b-sync" || { bad "link test units"; exit 1; }
+  if systemctl --user start ${RIG}-b.service ${RIG}-b-sync.service; then ok "systemd started the two generated units"; else bad "units did not start: $(systemctl --user status ${RIG}-b-sync.service 2>&1 | tail -3)"; exit 1; fi
   wait_http $B; wait_sync
   put $A /t08/a.txt via-quadlet >/dev/null
   t=$(wait_eq $B /t08/a.txt via-quadlet 60) && ok "A -> B through the systemd-managed node, ${t} ms" || bad "A -> B with Quadlet"
   put $B /t08/b.txt from-quadlet-b >/dev/null
   t=$(wait_eq $A /t08/b.txt from-quadlet-b 60) && ok "B -> A, ${t} ms" || bad "B -> A with Quadlet"
   check "verify says IDENTICAL" $W verify --wait 60
-  systemctl --user stop ${RIG}-b-sync.service ${RIG}-b.service
-  rm -f "$q/${RIG}-b.container" "$q/${RIG}-b-sync.container"; systemctl --user daemon-reload
+  python3 test/sandbox.py detach "$WORK" "$$" || { bad "stop test units"; exit 1; }
   node_up b; wait_http $B
 }
 

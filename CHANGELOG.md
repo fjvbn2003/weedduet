@@ -17,6 +17,10 @@ release may change behaviour.
 
 ### Fixed
 
+- Start the sync container on Podman 4.9 with an explicit entrypoint
+  passed through `PodmanArgs`. A running filer alone cannot replicate.
+- Scope systemd tests to the units linked from the run directory. Clean
+  up interrupted tests even when the Quadlet generator never loaded a unit.
 - Repair previews skip marker writes. Recheck changed paths and validate copied
   content. Reject ambiguous roots, invalid pagination and identical endpoints.
 - Readiness finds port 8888 in any position. Restarting a Quadlet server

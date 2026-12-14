@@ -803,7 +803,7 @@ def cmd_quadlet(args):
     sync = (
         "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
         "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\nPartOf=%s.service\n\n"
-        "[Container]\nContainerName=%s-sync\nImage=%s\nNetwork=container:%s\nEntrypoint=/bin/sh\nExec=-c %s\n\n"
+        "[Container]\nContainerName=%s-sync\nImage=%s\nNetwork=container:%s\nPodmanArgs=--entrypoint=/bin/sh\nExec=-c %s\n\n"
         "[Service]\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
         % (VERSION, peer_addr(args.peer), name, name, name, name, name, args.image, name,
            '"' + sync_script(args, "%%s").replace("\\", "\\\\").replace('"', '\\"') + '"'))

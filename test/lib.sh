@@ -29,6 +29,9 @@ finish_sandbox() {
 }
 sandbox_exit() {
   local result=$?
+  if [ "$CT" = podman ] && [ -d "$WORK/quadlet" ]; then
+    python3 "$ROOT/test/sandbox.py" detach "$WORK" "$$" || exit 1
+  fi
   finish_sandbox || result=1
   exit "$result"
 }

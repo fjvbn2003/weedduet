@@ -4,7 +4,7 @@
 
 [한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
 
-[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs) · [Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
 
 **Keep a local copy of your files at two sites with SeaweedFS.** Each
 site can read and write during an outage. When the link returns, compare
@@ -132,7 +132,7 @@ fact.
 
 ## Quick start
 
-On both servers: Podman (measured with 5.8.2; Quadlet needs 4.4 or later) or
+Both servers need Podman (tested with 4.9.3 and 5.8.2) or
 Docker (measured with 29.7.2), Python 3.6 or later (measured with 3.9), and
 the SeaweedFS image. Ports 8888 and 18888 must be reachable from the other
 server; nothing else crosses the link.
@@ -196,6 +196,12 @@ another CPU architecture. `bundle` does not pull: it saves the image this host
 already has. The arm64 tar was 49 MB.
 
 ### Started by systemd (rootless Podman)
+
+After an upgrade, regenerate **both** units before reloading systemd.
+A healthy filer alone does not show that replication is running.
+Scenario `t08` started both services, copied a file in each direction
+and verified identical trees on Ubuntu 24.04 with Podman 4.9.3 and
+Rocky Linux 9.8 with Podman 5.8.2.
 
 ```sh
 bin/weedduet quadlet --peer node-b --data /srv/weedduet   # writes ~/.config/containers/systemd/*.container

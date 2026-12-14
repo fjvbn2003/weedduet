@@ -418,6 +418,8 @@ class LaunchSettings(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout.count("[Container]"), 2)
             self.assertIn("PartOf=weedduet.service", p.stdout)
+            self.assertIn("PodmanArgs=--entrypoint=/bin/sh\nExec=-c ", p.stdout)
+            self.assertNotIn("\nEntrypoint=", p.stdout)
             self.assertFalse(target.exists())
 
     def test_unit_output_replaces_only_the_named_files(self):

@@ -4,7 +4,7 @@
 
 [English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
 
-[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko) · [백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
 
 **두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 회선이 끊겨도 각자 읽고 씁니다.**
 연결이 돌아오면 두 파일 트리를 비교하고 충돌을 미리 확인할 수 있습니다.
@@ -128,7 +128,7 @@ x86_64 Podman 의 수치는 0.1.0 을 공개한 뒤에 다시 잰 값입니다. 
 
 ## 빠른 시작
 
-두 서버에 Podman(5.8.2 로 실측, Quadlet 은 4.4 이상) 또는 Docker(29.7.2 로 실측),
+두 서버에 Podman(4.9.3 및 5.8.2에서 검증) 또는 Docker(29.7.2에서 검증),
 Python 3.6 이상(3.9 로 실측), SeaweedFS 이미지가 있어야 합니다. 상대 서버에서
 8888 과 18888 포트에 닿을 수 있어야 하고, 그 밖의 포트는 회선을 건너지 않습니다.
 
@@ -191,6 +191,11 @@ cd weedduet-bundle
 저장할 뿐입니다. arm64 tar 는 49 MB 였습니다.
 
 ### systemd 로 띄우기 (rootless Podman)
+
+업그레이드한 뒤에는 **유닛 두 개를 모두 다시 생성**하고 systemd를
+다시 읽어 들이세요. 파일러가 정상이어도 복제 서비스는 멈춰 있을 수 있습니다.
+Ubuntu 24.04의 Podman 4.9.3과 Rocky Linux 9.8의 Podman 5.8.2에서
+`t08`로 두 서비스의 기동, 양방향 파일 복제와 트리 일치를 확인했습니다.
 
 ```sh
 bin/weedduet quadlet --peer node-b --data /srv/weedduet   # ~/.config/containers/systemd/*.container 를 씁니다
