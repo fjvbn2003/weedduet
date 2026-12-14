@@ -241,21 +241,55 @@ def compare_wait(a, b, root, wait):
         time.sleep(1)
 
 
+def read_payloads(a, b, root, ta, tb, differ, budget):
+    """Read each listed file once and verify the listings again after the scan."""
+    expected = sum(entry[1] for tree in (ta, tb) for entry in tree.values())
+    if expected > budget:
+        die("%d bytes on both filers exceed --max-bytes %d. No file bodies read." % (expected, budget), 1)
+    hashes, errors = {}, {"a": [], "b": []}
+    mismatch = set(differ)
+    for side, base, tree in (("a", a, ta), ("b", b, tb)):
+        for path, (kind, size, signature, _) in sorted(tree.items()):
+            if kind != "file":
+                continue
+            try:
+                _, digest = read_file(base, path, size, signature)
+            except (OSError, http.client.HTTPException):
+                errors[side].append(path)
+                continue
+            if side == "a":
+                hashes[path] = digest
+            elif path in hashes and digest != hashes[path]:
+                mismatch.add(path)
+    after_a, after_b, _ = compare(a, b, root)
+    if (ta, tb) != (after_a, after_b):
+        die("the listings changed during verification. Pause writers and retry.", 1)
+    return sorted(mismatch), errors["a"], errors["b"]
+
+
 def cmd_verify(args):
     a, b = urls(args)
     try:
         ta, tb, (only_a, only_b, kind, differ) = compare_wait(a, b, args.path, args.wait)
+        bad_a, bad_b = [], []
+        if args.read_data:
+            budget = 1 << 30 if args.max_bytes is None else args.max_bytes
+            differ, bad_a, bad_b = read_payloads(a, b, args.path, ta, tb, differ, budget)
     except (OSError, http.client.HTTPException) as e:
         die("cannot read a filer: %s" % e)
     files_a = sum(1 for v in ta.values() if v[0] == "file")
     files_b = sum(1 for v in tb.values() if v[0] == "file")
     if args.json:
-        print(json.dumps({"files_a": files_a, "files_b": files_b, "only_a": only_a, "only_b": only_b,
-                          "kind_mismatch": kind, "content_differs": differ}))
+        result = {"files_a": files_a, "files_b": files_b, "only_a": only_a, "only_b": only_b,
+                  "kind_mismatch": kind, "content_differs": differ}
+        if args.read_data:
+            result.update(unreadable_a=bad_a, unreadable_b=bad_b)
+        print(json.dumps(result))
     else:
         print("A %s: %d files   B %s: %d files" % (a, files_a, b, files_b))
         for label, items in (("only on A", only_a), ("only on B", only_b),
-                             ("file on one side, directory on the other", kind)):
+                             ("file on one side, directory on the other", kind),
+                             ("unreadable on A", bad_a), ("unreadable on B", bad_b)):
             for p in items[:args.limit]:
                 print("  %-16s %s" % (label, p) if len(label) < 17 else "  %s: %s" % (label, p))
             if len(items) > args.limit:
@@ -264,6 +298,11 @@ def cmd_verify(args):
             print("  content differs  %s   A mtime %s  B mtime %s" % (p, ta[p][3], tb[p][3]))
         if len(differ) > args.limit:
             print("  ... and %d more with different content" % (len(differ) - args.limit))
+    if bad_a or bad_b:
+        if not args.json:
+            print("UNVERIFIED. A read failed or disagreed with its listing. Pause writes and check the "
+                  "volumes and an independent backup before repair.")
+        return 1
     n = len(only_a) + len(only_b) + len(kind) + len(differ)
     if n:
         if not args.json:
@@ -276,33 +315,48 @@ def cmd_verify(args):
     return 0
 
 
+def read_file(src, path, expected, signature, out=None, timeout=300):
+    """Hash a bounded stream and optionally stage it for a verified upload."""
+    checksum = None
+    digest = hashlib.sha256()
+    if signature.startswith("md5:"):
+        # An integrity check against the listing, never a trust credential.
+        try:
+            checksum = hashlib.md5(usedforsecurity=False)
+        except TypeError:  # Python before 3.9
+            checksum = hashlib.md5()
+    size = 0
+    req = urllib.request.Request(src + qpath(path))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        if r.status != 200:
+            raise OSError("expected a complete response, got HTTP %d" % r.status)
+        ctype = r.headers.get("Content-Type") or "application/octet-stream"
+        while True:
+            data = r.read(min(1 << 20, expected - size + 1))
+            if not data:
+                break
+            size += len(data)
+            if size > expected:
+                raise OSError("source size exceeds the listing (%d)" % expected)
+            if out is not None:
+                out.write(data)
+            digest.update(data)
+            if checksum:
+                checksum.update(data)
+    if size != expected:
+        raise OSError("source size changed or download incomplete (expected %d, got %d)" % (expected, size))
+    if signature.startswith("inline:"):
+        checksum = digest
+    if checksum and checksum.hexdigest() != signature.split(":", 1)[1]:
+        raise OSError("the source checksum changed since the comparison")
+    return ctype, digest.hexdigest()
+
+
 def copy_file(src, dst, path, expected, signature, timeout=300):
-    """Copy one file from one filer to the other through the filer HTTP API."""
+    """No PUT until the download agrees with the listing."""
     with tempfile.TemporaryFile() as tmp:
-        digest = None
-        if signature.startswith("md5:"):
-            # Compare to the filer's existing checksum, never use it as a trust credential.
-            try:
-                digest = hashlib.md5(usedforsecurity=False)
-            except TypeError:  # Python before 3.9
-                digest = hashlib.md5()
-        elif signature.startswith("inline:"):
-            digest = hashlib.sha256()
-        req = urllib.request.Request(src + qpath(path))
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            ctype = r.headers.get("Content-Type") or "application/octet-stream"
-            while True:
-                buf = r.read(1 << 20)
-                if not buf:
-                    break
-                tmp.write(buf)
-                if digest:
-                    digest.update(buf)
+        ctype, _ = read_file(src, path, expected, signature, tmp, timeout)
         size = tmp.tell()
-        if size != expected:
-            raise OSError("source size changed or download incomplete (expected %d, got %d)" % (expected, size))
-        if digest and digest.hexdigest() != signature.split(":", 1)[1]:
-            raise OSError("the source checksum changed since the comparison")
         tmp.seek(0)
         u = urllib.parse.urlsplit(dst)
         cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
@@ -383,6 +437,9 @@ def cmd_repair(args):
         return 1 if kind else 0
     if args.max_paths is not None and len(plan) > args.max_paths:
         die("%d paths exceed --max-paths %d. Nothing copied." % (len(plan), args.max_paths), 1)
+    total = sum((ta if src == a else tb)[path][1] for src, _, path, _, _ in plan)
+    if args.max_bytes is not None and total > args.max_bytes:
+        die("%d bytes exceed --max-bytes %d. Nothing copied." % (total, args.max_bytes), 1)
     plan.sort(key=lambda t: (t[2].count("/"), t[2]))  # parents before children
     failed = 0
     for src, dst, p, k, reason in plan:
@@ -1026,6 +1083,8 @@ def main():
     p.add_argument("--wait", type=float, default=0, help="keep comparing for up to this many seconds")
     p.add_argument("--limit", type=int, default=20, help="paths to print per kind of difference")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--read-data", action="store_true", help="read and hash every file on both filers")
+    p.add_argument("--max-bytes", type=check_limit, help="total listed bytes for --read-data (default 1 GiB)")
     p.set_defaults(fn=cmd_verify)
 
     p = sub.add_parser("repair", help="copy what is missing or older so both trees match; deletes nothing")
@@ -1037,6 +1096,7 @@ def main():
     p.add_argument("--max-paths", type=check_limit, help="refuse the entire plan if more paths would be copied")
     p.add_argument("--force", action="store_true", help="repair even if replication is not working")
     p.add_argument("--dry-run", action="store_true", help="read-only preview, skips the marker writes")
+    p.add_argument("--max-bytes", type=check_limit, help="refuse the plan before copying more listed bytes")
     p.set_defaults(fn=cmd_repair)
 
     def rt(p):
@@ -1070,6 +1130,8 @@ def main():
     if args.cmd in ("up", "quadlet"):
         if args.tick_seconds < 1 or args.volume_max < 0 or args.volume_size_limit_mb < 1:
             ap.error("--tick-seconds and --volume-size-limit-mb must be positive and --volume-max nonnegative")
+    if args.cmd == "verify" and args.max_bytes is not None and not args.read_data:
+        ap.error("--max-bytes requires --read-data for verify")
     if args.cmd in ("verify", "repair"):
         for field in ("wait", "settle"):
             value = getattr(args, field, 0)

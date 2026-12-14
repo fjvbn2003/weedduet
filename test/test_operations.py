@@ -62,6 +62,7 @@ class Filer(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         if self.path == "/raw":
+            self.server.reads += 1
             self.send_response(200)
             self.end_headers()
             self.wfile.write(self.server.raw)
@@ -92,7 +93,7 @@ class Pair(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), Filer)
         server.ages = {"a": 1, "b": 2}
         server.listing = {"Path": "/", "Entries": None}
-        server.writes = 0
+        server.writes = server.reads = 0
         server.url = "http://127.0.0.1:%d" % server.server_port
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -155,6 +156,66 @@ class Pair(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("2", p.stderr)
         self.assertEqual(self.b.writes, 0)
+
+    def raw_pair(self, a, b):
+        for server, body in ((self.a, a), (self.b, b)):
+            server.listing["Entries"] = [{"FullPath": "/raw", "FileSize": 9, "chunks": [{"e_tag": "same"}]}]
+            server.raw = body
+
+    def test_verify_reports_a_short_200_even_when_both_listings_match(self):
+        self.raw_pair(b"A-updated", b"")
+        self.assertEqual(self.cli("verify").returncode, 0)
+        p = self.cli("verify", "--read-data", "--json")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        status = json.loads(p.stdout)
+        self.assertEqual(status["unreadable_b"], ["/raw"])
+        self.assertEqual(status["unreadable_a"], [])
+        self.assertEqual(self.a.writes + self.b.writes, 0)
+
+    def test_read_data_compares_bytes_even_when_chunk_tags_match(self):
+        self.raw_pair(b"A-updated", b"B-updated")
+        p = self.cli("verify", "--read-data", "--json")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["content_differs"], ["/raw"])
+        self.assertEqual(self.a.writes + self.b.writes, 0)
+
+    def test_equal_corruption_is_reported_against_filer_md5(self):
+        self.raw_pair(b"something", b"something")
+        for server in (self.a, self.b):
+            server.listing["Entries"][0]["Md5"] = "bZ70kHXzF2sHPzPAuUNRSg=="
+        p = self.cli("verify", "--read-data")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("unreadable on A", p.stdout)
+        self.assertIn("unreadable on B", p.stdout)
+        self.assertNotIn("IDENTICAL", p.stdout)
+
+    def test_read_budget_counts_both_endpoints_before_the_first_get(self):
+        self.raw_pair(b"A-updated", b"A-updated")
+        p = self.cli("verify", "--read-data", "--max-bytes", "17")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("18", p.stderr)
+        self.assertEqual(self.a.reads + self.b.reads, 0)
+        p = self.cli("verify", "--read-data", "--max-bytes", "18")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("IDENTICAL", p.stdout)
+        self.assertEqual(self.a.reads + self.b.reads, 2)
+        self.assertEqual(self.cli("verify", "--max-bytes", "10").returncode, 2)
+
+    def test_byte_budget_blocks_the_entire_repair_before_copying(self):
+        self.raw_pair(b"A-updated", b"")
+        self.b.listing["Entries"] = []
+        p = self.cli("repair", "--force", "--settle", "0", "--wait", "0", "--max-bytes", "8")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("--max-bytes", p.stderr)
+        self.assertEqual(self.a.reads + self.b.writes, 0)
+
+    def test_changed_listing_invalidates_an_equal_read(self):
+        self.raw_pair(b"A-updated", b"A-updated")
+        self.a.changing = True
+        p = self.cli("verify", "--read-data")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("changed", p.stderr)
+        self.assertNotIn("IDENTICAL", p.stdout)
 
     def test_a_short_read_must_not_replace_the_target(self):
         self.a.listing["Entries"] = [{"FullPath": "/short", "FileSize": 2000, "Md5": "AAAAAAAAAAAAAAAAAAAAAA=="}]

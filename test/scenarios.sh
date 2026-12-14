@@ -46,8 +46,31 @@ t02() { echo "== t02 partition, different files on each side"
   if $W verify --wait 120 >/dev/null 2>&1; then ok "identical $(( $(ms) - t0 )) ms after the link came back (100 files to exchange)"; else bad "did not converge: $($W verify | tail -1)"; fi
 }
 
+restore_unreadable_fixture() {
+  # In 3.85, a delete racing an update can strand a listing with no
+  # readable bytes. Recover only this known fixture from an independent
+  # copy, never silently drop an ordinary repair or comparison failure.
+  local path=$1 src=$2 dst=$3 file=$4 node body
+  if [ "$src" = "$A" ]; then node=a; else node=b; fi
+  body=$(cat "$file") || return 1
+  grep -F "  $path: source size changed or download incomplete (expected 9, got 0)" "$TMP/repair" >/dev/null || return 1
+  [ "$(code "$dst" "$path")" = 404 ] || return 1
+  if ! $W verify --read-data --path /t03 --json | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+node,path=sys.argv[1:]
+sys.exit(0 if path in d["unreadable_"+node] and path in d["only_"+node] else 1)' "$node" "$path"
+  then return 1; fi
+  echo "  operator drill: unreadable $path, restoring the known bytes from the fixture"
+  [ "$(put "$src" "$path" "$body")" = 201 ] &&
+    wait_eq "$src" "$path" "$body" >/dev/null &&
+    wait_eq "$dst" "$path" "$body" >/dev/null
+}
+
 t03() { echo "== t03 partition, both sides change the same paths"
   local p=/t03 i ma mb
+  printf '%s' B-updated >"$TMP/f3"
+  printf '%s' A-updated >"$TMP/f4"
   for i in 3 4 5; do put $A $p/f$i.txt base$i >/dev/null; done
   wait_eq $B $p/f5.txt base5 >/dev/null || bad "setup"
   partition
@@ -73,7 +96,16 @@ t03() { echo "== t03 partition, both sides change the same paths"
   echo "  x   file on A, directory on B                 -> A=$(code $A $p/x) B=$(code $B $p/x) x/y.txt: A=$(code $A $p/x/y.txt) B=$(code $B $p/x/y.txt)"
   [ "$(get $A $p/f1.txt)" = B-late ] && [ "$(get $B $p/f1.txt)" = B-late ] && ok "later write won on both sides (f1)" || bad "f1 did not converge to the later write"
   echo "  -- verify after the sync settled:"; $W verify --path $p | sed 's/^/     /'
-  echo "  -- repair:"; $W repair --path $p --wait 0 | sed 's/^/     /'
+  echo "  -- repair:"; $W repair --path $p --wait 0 >"$TMP/repair"
+  sed 's/^/     /' "$TMP/repair"
+  if grep -F "FAILED A -> B  $p/f3.txt:" "$TMP/repair" >/dev/null; then
+    restore_unreadable_fixture "$p/f3.txt" "$A" "$B" "$TMP/f3" &&
+      ok "f3 refused an incomplete source, then recovered from an independent copy" || bad "unexpected f3 repair failure"
+  fi
+  if grep -F "FAILED B -> A  $p/f4.txt:" "$TMP/repair" >/dev/null; then
+    restore_unreadable_fixture "$p/f4.txt" "$B" "$A" "$TMP/f4" &&
+      ok "f4 refused an incomplete source, then recovered from an independent copy" || bad "unexpected f4 repair failure"
+  fi
   if $W verify --path $p --wait 60 >/dev/null 2>&1; then ok "identical after repair"
   else echo "  -- verify after repair:"; $W verify --path $p | sed 's/^/     /'
     # the file-versus-directory path is left for the operator on purpose
@@ -81,6 +113,10 @@ t03() { echo "== t03 partition, both sides change the same paths"
   fi
   echo "  after repair: f3 $(show $p/f3.txt) | f4 $(show $p/f4.txt) | tie $(show $p/tie.txt)"
   curl -s -o /dev/null -X DELETE "$A$p/x?recursive=true"; curl -s -o /dev/null -X DELETE "$B$p/x?recursive=true"
+  if [ "$(get "$A" "$p/f3.txt")" = B-updated ] && [ "$(get "$A" "$p/f4.txt")" = A-updated ] &&
+      $W verify --path "$p" --read-data --max-bytes 4096 --wait 30; then
+    ok "both recovered files retain the expected bytes and the two trees pass a full read"
+  else bad "recovered file bytes failed verification"; fi
 }
 
 t04() { echo "== t04 node B down, A keeps working, B comes back"

@@ -73,3 +73,35 @@ manager before continuing.
 Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
+
+## Verify the actual files
+
+A successful directory listing alone cannot prove recoverability. During
+a [delete/update conflict](https://github.com/fjvbn2003/weedduet/actions/runs/49349069315)
+on SeaweedFS 3.85, one entry advertised nine bytes but returned an empty
+HTTP 200 response. The other filer returned 404. No copy was safe.
+
+1. Pause client writes on both sides and prevent the old writer from returning.
+2. Read the full contents of a bounded directory. The default budget is
+   1 GiB summed across both listings. Increase it explicitly or split the scan.
+3. Review `unreadable_a`, `unreadable_b`, missing entries and conflicting
+   contents. Check volume health and your backup. Never use an empty response
+   as a replacement for a missing file.
+4. Restore a known version to a separate path first. Compare it against the
+   application's expected hash and get operator approval before copying.
+   Recheck both trees after settling and before reopening one writer.
+
+```sh
+bin/weedduet verify --path /documents --read-data --max-bytes 1073741824 --json
+bin/weedduet repair --path /documents --dry-run --max-paths 20 --max-bytes 8388608
+```
+
+Full reads compare SHA-256 of both bodies and validate the size and available
+filer checksums. Chunk tags alone cannot authenticate content. A changed
+listing invalidates the scan. This is a sequential observation and requires
+quiet writers. Identical damage on both sides may need an independent hash
+to detect it. The byte budget covers listed payload sizes. Protocol overhead
+and the extra byte used to detect oversized responses are outside it.
+A live repair checks the planned byte and path totals before data copies.
+It can run replication probes and successful earlier copies can remain if a
+later source fails. Inspect a fresh preview before retrying.

@@ -7,6 +7,8 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Verify the bytes on both filers with `verify --read-data`. Bound reads and repair plans with `--max-bytes`.
+
 - Record a rolling reboot on two guests, with checks and two-sided reads before and after every write.
 - Add English and Korean contributor instructions, branch guidelines and issue templates.
 

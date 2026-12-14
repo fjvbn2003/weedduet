@@ -1,9 +1,9 @@
 {
-  "observed_at": "2026-12-14T16:21:29+00:00",
+  "observed_at": "2026-12-14T17:55:50+00:00",
   "steps": [
     {
       "phase": "connected",
-      "elapsed_ms": 315,
+      "elapsed_ms": 866,
       "a": "v1",
       "b": "v1",
       "check": {
@@ -22,7 +22,7 @@
     },
     {
       "phase": "partitioned",
-      "elapsed_ms": 5854,
+      "elapsed_ms": 6079,
       "a": "v2",
       "b": "v1",
       "check": {
@@ -43,7 +43,7 @@
     },
     {
       "phase": "reconnected",
-      "elapsed_ms": 7427,
+      "elapsed_ms": 8182,
       "a": "v2",
       "b": "v2",
       "check": {
@@ -62,11 +62,11 @@
     }
   ],
   "verified": true,
-  "duration_ms": 8350,
+  "duration_ms": 9141,
   "engine": "seaweedfs",
   "tool": "weedduet",
   "source_sha256": {
-    "bin/weedduet": "788aaed8cffff7444f73276833477a128cf5e7fced378a16a3b3724c6fc28629"
+    "bin/weedduet": "8895b3e984b32e100035a4a86b2034ce43207c100f3cde8a62f4ba5e886aa0d0"
   },
   "image_tag": "docker.io/chrislusf/seaweedfs:3.85",
   "image_id": "sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1",

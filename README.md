@@ -25,16 +25,13 @@ weedduet is one Python file (standard library only) that
 
 [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Examples](examples/README.md) · [Changelog](CHANGELOG.md)
 
-> **Read this first.** Two nodes cannot form a quorum, so weedduet does not
-> try. While the nodes cannot reach each other, both keep accepting writes.
-> If both sides change the **same path** during that time, the write with the
-> later modification time survives on both sides and the earlier one is gone;
-> nothing keeps a copy of it. Two cases do not even converge by themselves:
-> writes to the same path within the same second, and a delete on one side
-> against an update on the other. `weedduet verify` finds them and
-> `weedduet repair` settles them. Replication is asynchronous: a write
-> acknowledged by a node that dies a moment later may not have reached the
-> other node. If your data cannot live with that, use three nodes.
+> **Before storing critical files**, restrict writes to one side and keep an
+> independent, tested backup. Each of the two filers can accept writes during
+> a partition. A later edit can overwrite the other copy without saving it.
+> An acknowledged write can be lost before replication. No probe promotes a
+> writer or fences a host. Pause writes, verify the bytes and decide manually
+> which version to recover. A listing can survive even when the file cannot
+> be read. See the [recovery procedure](docs/operations.md#verify-the-actual-files).
 
 ## What you can lose
 
@@ -47,11 +44,12 @@ waits for the second copy.
 | A node is destroyed right after it acknowledged a write | every write the other node had not pulled yet | The delay until the other node has a small file was 3 to 4 ms (x86_64, Podman) and 14 to 16 ms (arm64, Docker); for a 20 MB file 0.31 to 0.32 s and 0.6 to 0.7 s. How many writes are really lost when a node is killed under load: not measured. |
 | The link is down and a node is destroyed before the link returns | everything written on that node since the link went down | Follows from the design. Not a measured scenario. |
 | Both sides change the same path while they cannot reach each other | the earlier write. The later modification time wins on both sides and no copy of the loser is kept | t03 |
-| One side deletes a file, the other side updates it | the delete. After `repair` the file is back on both sides | t03 |
+| One side deletes a file, the other side updates it | the delete if the surviving update is readable. A damaged copy needs independent recovery | t03 |
 | Both sides write the same path in the same second | one of the two versions, chosen by `repair` (the larger checksum wins) | t03 |
 
-If one lost write is one too many (balances, ledgers, anything that must not
-go backwards), do not use two independent clusters. Use three nodes.
+If acknowledged writes must never be lost, this asynchronous setup cannot
+provide that guarantee. Keep the two endpoints isolated from client writes
+until an operator has verified and reconciled their state.
 
 ## Three traps we measured
 
@@ -68,7 +66,9 @@ both test hosts; the third was seen on one of them.
    and B updates later: A ends up with B's update and B with nothing. A
    updates and B deletes later: the mirror image. It stays that way until
    `repair`, which copies the file back. `repair` never deletes, so a deleted
-   file can come back.
+   file can come back. On another [CI run](https://github.com/fjvbn2003/weedduet/actions/runs/49349069315),
+   the surviving listing reported nine bytes while GET returned zero.
+   `repair` refused the copy. Use `verify --read-data` to detect this case.
 3. **A reconnecting sync can sit idle until the source changes again.** On the
    x86_64 Podman host, before weedduet had a heartbeat, node B came back after
    A had taken 200 writes alone and received none of them: 0 files after 25 s
@@ -230,8 +230,8 @@ To try a partition on a disposable pair, run
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
 | `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
-| `verify [--wait N] [--path /dir]` | Compares both trees: names, kinds, sizes, MD5. Exit 0 identical, 1 different. |
-| `repair [--dry-run] [--max-paths N]` | Copies what is missing or older so both trees match. See below. |
+| `verify [--wait N] [--path /dir] [--read-data] [--max-bytes N]` | Compares both trees: names, kinds, sizes, MD5. Exit 0 identical, 1 different. |
+| `repair [--dry-run] [--max-paths N] [--max-bytes N]` | Copies what is missing or older so both trees match. See below. |
 | `version` | Prints the versions of weedduet, Python, the host, the runtime, the image (id, digest, platform) and the SeaweedFS inside it. No host name, no address. |
 | `bundle [--out DIR]` | Saves the image, this script, `bundle.json` and `SHA256SUMS` into a directory. |
 | `load DIR` | Checks a bundle's checksums and CPU architecture, then loads its image. |
@@ -246,7 +246,8 @@ take `--runtime podman|docker`.
 ## What happens when both sides change the same path
 
 Measured in `test/scenarios.sh` (t03): the link is cut, both sides are changed,
-the link comes back. The outcome was the same on both test hosts.
+the link comes back. The table assumes readable source files. If the only
+remaining file is unreadable, recover it from a verified backup.
 
 | During the partition | After the link is back | After `weedduet repair` |
 |---|---|---|
@@ -257,7 +258,7 @@ the link comes back. The outcome was the same on both test hosts.
 | both delete | gone on both | (nothing to do) |
 | A creates a file, B a directory with the same name | **stays different** | reported, never touched: decide by hand |
 
-So an update beats a delete, and on a tie the same side wins no matter where
+When the surviving update is readable, it beats a delete. On a tie the same side wins wherever
 `repair` runs. The modification time has one-second resolution and comes from
 each node's clock: keep the clocks in sync (chrony). What clock skew does to
 these rules was not measured.
