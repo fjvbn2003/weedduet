@@ -14,6 +14,27 @@ LINK_SUBNET=10.99.0.0/24
 IP_A=10.99.0.11
 IP_B=10.99.0.12
 SYNC_EXTRA=${WEEDDUET_SYNC_EXTRA:-}
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# A fresh name and a private child directory are allocated even if KEEP=1.
+WORK=$(python3 "$ROOT/test/sandbox.py" new "$CT" "$$") || exit 2
+RIG=${WORK##*/}
+readonly RIG WORK
+echo "Test run $RIG" >&2
+finish_sandbox() {
+  if [ "${KEEP:-0}" = 1 ]; then
+    echo "Retained $RIG. After this shell exits, run make clean RUN=$RIG" >&2
+  else
+    python3 "$ROOT/test/sandbox.py" finish "$WORK" "$$"
+  fi
+}
+sandbox_exit() {
+  local result=$?
+  finish_sandbox || result=1
+  exit "$result"
+}
+trap sandbox_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ct_rm SECONDS NAME...: remove containers, giving each SECONDS to stop first.
 # `podman rm` takes the grace period itself (-t). `docker rm` has no such option
@@ -48,9 +69,9 @@ if command -v sha256sum >/dev/null 2>&1; then sha256() { sha256sum | cut -d' ' -
 else sha256() { shasum -a 256 | cut -d' ' -f1; }; fi
 
 rig_down() {
-  for _ in 1 2; do ct_rm 2 wd-a-sync wd-b-sync wd-a wd-b >/dev/null 2>&1; done
-  $CT volume rm -f wd-a-data wd-b-data >/dev/null 2>&1
-  $CT network rm -f wd-link wd-lan-a wd-lan-b >/dev/null 2>&1
+  for _ in 1 2; do ct_rm 2 ${RIG}-a-sync ${RIG}-b-sync ${RIG}-a ${RIG}-b >/dev/null 2>&1; done
+  $CT volume rm ${RIG}-a-data ${RIG}-b-data >/dev/null 2>&1
+  $CT network rm ${RIG}-link ${RIG}-lan-a ${RIG}-lan-b >/dev/null 2>&1
   return 0
 }
 
@@ -61,8 +82,8 @@ node_opts() { # the options that describe node a|b on the rig
   local n=$1 port ip peer link
   if [ "$n" = a ]; then port=$PA ip=$IP_A peer=b; else port=$PB ip=$IP_B peer=a; fi
   # podman and docker spell "this network, this address" differently
-  if [ "$CT" = docker ]; then link="name=wd-link,ip=$ip"; else link="wd-link:ip=$ip"; fi
-  echo "--name wd-$n --node-id $n --peer wd-$peer --data wd-$n-data --network wd-lan-$n --network $link --publish 127.0.0.1:$port:8888 --volume-max 30 --volume-size-limit-mb 64 $SYNC_EXTRA"
+  if [ "$CT" = docker ]; then link="name=${RIG}-link,ip=$ip"; else link="${RIG}-link:ip=$ip"; fi
+  echo "--name ${RIG}-$n --node-id $n --peer ${RIG}-$peer --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:8888 --volume-max 30 --volume-size-limit-mb 64 $SYNC_EXTRA"
 }
 # shellcheck disable=SC2046
 node_up() { $W up $(node_opts "$1") >/dev/null; }   # the real `weedduet up`
@@ -71,16 +92,16 @@ wait_http() { for _ in $(seq 90); do curl -sf -m 2 -o /dev/null "$1/" && return 
 
 rig_up() {
   rig_down
-  $CT network create --subnet $LINK_SUBNET wd-link >/dev/null
-  $CT network create wd-lan-a >/dev/null
-  $CT network create wd-lan-b >/dev/null
+  $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+  $CT network create ${RIG}-lan-a >/dev/null || return 1
+  $CT network create ${RIG}-lan-b >/dev/null || return 1
   node_up a && node_up b || return 1
   wait_http $A && wait_http $B || return 1
   wait_sync
 }
 
-partition() { $CT network disconnect wd-link wd-b; }
-heal() { $CT network connect --ip $IP_B wd-link wd-b; }
+partition() { $CT network disconnect ${RIG}-link ${RIG}-b; }
+heal() { $CT network connect --ip $IP_B ${RIG}-link ${RIG}-b; }
 
 put() { printf '%s' "$3" | curl -s -m 20 -o /dev/null -w '%{http_code}' -F 'file=@-;filename=x' "$1$2"; }
 get() { curl -s -m 20 "$1$2"; }

@@ -7,6 +7,9 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Isolate test containers, volumes, networks and files by run. `make clean`
+  lists runs. Use `make clean RUN=<run-id>` to remove one inactive run.
+
 - Verify the bytes on both filers with `verify --read-data`. Bound reads and repair plans with `--max-bytes`.
 
 - Record a rolling reboot on two guests, with checks and two-sided reads before and after every write.

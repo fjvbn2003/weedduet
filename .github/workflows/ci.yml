@@ -86,9 +86,12 @@ jobs:
         if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
-          docker ps -a > "$RUNNER_TEMP/logs/docker-ps.txt" 2>&1 || true
-          for c in wd-a wd-b wd-a-sync wd-b-sync; do
-            docker logs "$c" > "$RUNNER_TEMP/logs/$c.log" 2>&1 || true
+          for dir in .work/wd-*; do
+            id=${dir##*/}
+            [[ -d $dir && $id =~ ^wd-[0-9a-f]{24}$ ]] || continue
+            for suffix in a b a-sync b-sync; do
+              docker logs "$id-$suffix" > "$RUNNER_TEMP/logs/$id-$suffix.log" 2>&1 || true
+            done
           done
 
       - name: Upload logs

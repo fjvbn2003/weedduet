@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 . test/lib.sh
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$WORK
 
 t01() { echo "== t01 basic replication"
   local t
@@ -120,7 +120,7 @@ t03() { echo "== t03 partition, both sides change the same paths"
 }
 
 t04() { echo "== t04 node B down, A keeps working, B comes back"
-  $CT stop -t 30 wd-b-sync >/dev/null; $CT stop -t 30 wd-b >/dev/null
+  $CT stop -t 30 ${RIG}-b-sync >/dev/null; $CT stop -t 30 ${RIG}-b >/dev/null
   local i t0; t0=$(ms)
   for i in $(seq 200); do put $A /t04/f-$i.txt "v$i" >/dev/null; done
   for i in $(seq 1 20); do del $A /t04/f-$i.txt >/dev/null; done
@@ -134,27 +134,27 @@ r = json.load(sys.stdin)
 sys.exit(0 if not r["healthy"] and "b_unavailable" in r["reasons"] else 1)'; then
     ok "check reports b_unavailable"
   else bad "expected b_unavailable: $degraded (rc=$check_rc)"; fi
-  $CT start wd-b >/dev/null; $CT start wd-b-sync >/dev/null; t0=$(ms); wait_http $B
+  $CT start ${RIG}-b >/dev/null; $CT start ${RIG}-b-sync >/dev/null; t0=$(ms); wait_http $B
   if $W verify --wait 180 >/dev/null 2>&1; then ok "B caught up and is identical $(( $(ms) - t0 )) ms after it started"; else bad "B did not catch up: $($W verify | tail -1)"; fi
 }
 
 t05() { echo "== t05 the sync process dies in the middle of a burst"
   local i
   ( for i in $(seq 300); do put $A /t05/f-$i.txt "v$i" >/dev/null; done ) &
-  sleep 1; $CT kill wd-b-sync >/dev/null; sleep 3; $CT start wd-b-sync >/dev/null; wait
+  sleep 1; $CT kill ${RIG}-b-sync >/dev/null; sleep 3; $CT start ${RIG}-b-sync >/dev/null; wait
   if $W verify --wait 120 >/dev/null 2>&1; then ok "identical after the sync restarted (300 files, sync killed mid-way)"; else bad "$($W verify | tail -1)"; fi
 }
 
 t06() { echo "== t06 node B loses its disk and starts empty"
   local n anon; n=$($W verify --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["files_a"])')
   # the real `weedduet down`: both containers go, the sync container's anonymous volume goes, the data stays
-  anon=$($CT inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' wd-b-sync)
-  $W down --name wd-b --data wd-b-data >/dev/null
-  if ! $CT container inspect wd-b >/dev/null 2>&1 && ! $CT container inspect wd-b-sync >/dev/null 2>&1 \
-     && [ -n "$anon" ] && ! $CT volume inspect "$anon" >/dev/null 2>&1 && $CT volume inspect wd-b-data >/dev/null 2>&1
+  anon=$($CT inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' ${RIG}-b-sync)
+  $W down --name ${RIG}-b --data ${RIG}-b-data >/dev/null
+  if ! $CT container inspect ${RIG}-b >/dev/null 2>&1 && ! $CT container inspect ${RIG}-b-sync >/dev/null 2>&1 \
+     && [ -n "$anon" ] && ! $CT volume inspect "$anon" >/dev/null 2>&1 && $CT volume inspect ${RIG}-b-data >/dev/null 2>&1
   then ok "down removed both containers and the sync container's anonymous volume, and kept the data volume"
-  else bad "down: containers $($CT ps -a --format '{{.Names}}' | grep -c '^wd-b') left, anonymous volume '$anon', data volume $($CT volume inspect wd-b-data >/dev/null 2>&1 && echo kept || echo gone)"; fi
-  $CT volume rm wd-b-data >/dev/null
+  else bad "down: containers $($CT ps -a --format '{{.Names}}' | grep -c "^${RIG}-b") left, anonymous volume '$anon', data volume $($CT volume inspect ${RIG}-b-data >/dev/null 2>&1 && echo kept || echo gone)"; fi
+  $CT volume rm ${RIG}-b-data >/dev/null
   node_up b; local t0; t0=$(ms); wait_http $B
   if $W verify --wait 300 >/dev/null 2>&1; then ok "empty B refilled with $n files and is identical $(( $(ms) - t0 )) ms after it started"; else bad "refill: $($W verify | tail -1)"; fi
   put $B /t06/after.txt from-new-b >/dev/null
@@ -173,19 +173,19 @@ t08() { echo "== t08 node B run by systemd (Podman Quadlet)"
   # the generated units are started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
   [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
   local q=$HOME/.config/containers/systemd t
-  ct_rm 30 wd-b-sync wd-b >/dev/null
+  ct_rm 30 ${RIG}-b-sync ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
   $W quadlet $(node_opts b) --out "$q" >/dev/null
   systemctl --user daemon-reload
-  if systemctl --user start wd-b.service wd-b-sync.service; then ok "systemd started the two generated units"; else bad "units did not start: $(systemctl --user status wd-b-sync.service 2>&1 | tail -3)"; fi
+  if systemctl --user start ${RIG}-b.service ${RIG}-b-sync.service; then ok "systemd started the two generated units"; else bad "units did not start: $(systemctl --user status ${RIG}-b-sync.service 2>&1 | tail -3)"; fi
   wait_http $B; wait_sync
   put $A /t08/a.txt via-quadlet >/dev/null
   t=$(wait_eq $B /t08/a.txt via-quadlet 60) && ok "A -> B through the systemd-managed node, ${t} ms" || bad "A -> B with Quadlet"
   put $B /t08/b.txt from-quadlet-b >/dev/null
   t=$(wait_eq $A /t08/b.txt from-quadlet-b 60) && ok "B -> A, ${t} ms" || bad "B -> A with Quadlet"
   check "verify says IDENTICAL" $W verify --wait 60
-  systemctl --user stop wd-b-sync.service wd-b.service
-  rm -f "$q/wd-b.container" "$q/wd-b-sync.container"; systemctl --user daemon-reload
+  systemctl --user stop ${RIG}-b-sync.service ${RIG}-b.service
+  rm -f "$q/${RIG}-b.container" "$q/${RIG}-b-sync.container"; systemctl --user daemon-reload
   node_up b; wait_http $B
 }
 

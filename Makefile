@@ -5,7 +5,7 @@
 #   make test T="t01 t03"   only these scenarios
 #   make version            the versions a bug report needs
 #   make bundle             save the image and the tool into ./weedduet-bundle for servers without internet
-#   make clean              remove what an interrupted test run left behind
+#   make clean              list retained runs, then use make clean RUN=<run-id>
 #
 # The runtime is Podman, or Docker where there is no Podman; WEEDDUET_RUNTIME=docker forces Docker.
 
@@ -28,6 +28,7 @@ lint:
 
 unit:
 	python3 test/test_operations.py
+	python3 test/test_sandbox.py
 
 test: unit
 	test/scenarios.sh $(T)
@@ -38,7 +39,5 @@ version:
 bundle:
 	WEEDDUET_RUNTIME=$(RUNTIME) python3 bin/weedduet bundle --out weedduet-bundle
 
-# Only the rig's own containers (wd-a, wd-b and their sync containers), volumes and networks.
 clean:
-	@. test/lib.sh && rig_down && echo "removed the test containers, volumes and networks"
-	rm -rf bin/__pycache__
+	python3 test/sandbox.py clean
