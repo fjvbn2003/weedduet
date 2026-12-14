@@ -52,6 +52,9 @@ jobs:
           echo "--- warnings and notes (do not fail the job) ---"
           git ls-files '*.sh' | xargs shellcheck --shell=bash --severity=style --format=gcc || true
 
+      - name: Offline regression tests
+        run: make unit
+
   scenarios:
     runs-on: ubuntu-latest
     timeout-minutes: 30

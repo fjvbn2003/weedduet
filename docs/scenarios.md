@@ -63,9 +63,11 @@ the config digest of the linux/amd64 manifest
 (`sha256:d67f9b5586f7...`) of the tag, and the arm64 host's digest is the
 digest of the tag itself.
 
-## Not measured
+A later [two-VM trial](../test/results/operations.md) used a third observer
+to distinguish stale replication from unreachable filers. The timing tables
+on this page describe the original rigs.
 
-- Two real machines with a real network between them.
+## Not measured
 - SeaweedFS newer than 3.85.
 - The S3 API during the scenarios, files with a TTL, `security.toml`.
 - Trees larger than a few thousand files, files larger than 20 MB.

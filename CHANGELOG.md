@@ -7,6 +7,15 @@ release may change behaviour.
 
 ## [Unreleased]
 
+### Fixed
+
+- Repair previews skip marker writes. Recheck changed paths and validate copied
+  content. Reject ambiguous roots, invalid pagination and identical endpoints.
+- Readiness finds port 8888 in any position. Restarting a Quadlet server
+  also restarts its sync service.
+- Publish complete Quadlet files atomically. Check container identity before
+  shutdown. `down` now fails when the runtime cannot confirm a stop.
+
 ### Changed
 
 - The x86_64 measurements were replaced by two runs made with nothing else
@@ -21,6 +30,13 @@ release may change behaviour.
   `test/results/README.md`. No code changed.
 
 ### Added
+
+- Read-only `check` with JSON schema 1, Prometheus gauges and per-probe timeouts.
+  See the [operations guide](docs/operations.md) and [two-guest trial](test/results/operations.md).
+- Detect a silent replication break from the age and origin of both heartbeats.
+- Bound the entire repair plan with `--max-paths`. Preview both service units
+  using `quadlet --dry-run`.
+- A per-user operation lock prevents overlapping local changes to the same target.
 
 - A row for the GitHub Actions runner under "Tested with": the first run of
   the CI workflow (Docker 29.4.2 on `ubuntu-latest`, x86_64) passed the lint

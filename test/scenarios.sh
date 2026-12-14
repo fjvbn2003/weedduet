@@ -2,7 +2,7 @@
 # Failure scenarios for weedduet. Every number printed here was measured by this run.
 # Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t09)
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 . test/lib.sh
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
@@ -20,6 +20,19 @@ t01() { echo "== t01 basic replication"
   for _ in $(seq 300); do [ "$(curl -s "$B/t01/big.bin" | sha256)" = "$sum" ] && break; sleep 0.2; done
   [ "$(curl -s "$B/t01/big.bin" | sha256)" = "$sum" ] && ok "20 MB file (5 chunks), same sha256 on B after $(( $(ms) - t0 )) ms" || bad "20 MB file"
   check "status says HEALTHY" $W status
+  local report probe_rc
+  for _ in $(seq 20); do $W check >/dev/null 2>&1 && break; sleep 1; done
+  report=$($W check --json); probe_rc=$?
+  if [ "$probe_rc" = 0 ] && echo "$report" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
+         and r["metrics"]["heartbeat_age_seconds"] >= 0 else 1)'; then
+    ok "read-only check reports both nodes and heartbeat_age_seconds"
+  else bad "check --json: $report (rc=$probe_rc)"; fi
+  report=$($W check --prometheus); probe_rc=$?
+  [ "$probe_rc" = 0 ] && echo "$report" | grep -Fxq 'duet_healthy{tool="weedduet"} 1' && ok "healthy Prometheus sample" || bad "check --prometheus: $report"
+  $W check --a "$A" --b "$A" >/dev/null 2>&1; [ $? = 1 ] && ok "rejects the same filer twice" || bad "duplicate endpoints"
   check "verify says IDENTICAL" $W verify --wait 30
 }
 
@@ -77,6 +90,14 @@ t04() { echo "== t04 node B down, A keeps working, B comes back"
   for i in $(seq 1 20); do del $A /t04/f-$i.txt >/dev/null; done
   [ "$(get $A /t04/f-200.txt)" = v200 ] && ok "A served 200 writes and 20 deletes alone ($(( $(ms) - t0 )) ms)" || bad "A alone"
   $W status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED" || bad "status with B down"
+  local degraded check_rc
+  degraded=$($W check --json); check_rc=$?
+  if [ "$check_rc" = 1 ] && echo "$degraded" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+sys.exit(0 if not r["healthy"] and "b_unavailable" in r["reasons"] else 1)'; then
+    ok "check reports b_unavailable"
+  else bad "expected b_unavailable: $degraded (rc=$check_rc)"; fi
   $CT start wd-b >/dev/null; $CT start wd-b-sync >/dev/null; t0=$(ms); wait_http $B
   if $W verify --wait 180 >/dev/null 2>&1; then ok "B caught up and is identical $(( $(ms) - t0 )) ms after it started"; else bad "B did not catch up: $($W verify | tail -1)"; fi
 }
@@ -149,7 +170,8 @@ echo "weedduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 # what exactly was tested: tool, runtime, host, image id and digest, the SeaweedFS inside the image
 $W version | sed 's/^/  /'
 rig_up || { echo "rig failed"; exit 2; }
-for t in ${*:-t01 t02 t03 t04 t05 t06 t07 t08 t09}; do $t; done
+[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09
+for t in "$@"; do "$t"; done
 echo "== result: $PASS ok, $FAIL failed, $SECONDS s"
 [ "${KEEP:-0}" = 1 ] || rig_down
 [ $FAIL = 0 ]

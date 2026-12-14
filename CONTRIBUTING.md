@@ -10,6 +10,7 @@ Bug reports with a reproducing scenario are the most useful contribution.
 
   ```sh
   make lint                                      # syntax; shellcheck if it is installed
+  make unit                 # offline checks and guard regressions, no containers
   test/scenarios.sh                              # all scenarios; Podman, or Docker where there is no Podman
   WEEDDUET_RUNTIME=docker test/scenarios.sh t01  # Docker, one scenario
   ```

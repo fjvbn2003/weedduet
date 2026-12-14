@@ -13,7 +13,7 @@ SHELL := /bin/bash
 SCRIPTS := $(wildcard test/*.sh)
 RUNTIME := $(or $(WEEDDUET_RUNTIME),$(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker))
 
-.PHONY: lint test version bundle clean
+.PHONY: lint unit test version bundle clean
 
 lint:
 	python3 -m py_compile bin/weedduet
@@ -26,7 +26,10 @@ lint:
 	  echo "shellcheck not found: skipped"; \
 	fi
 
-test:
+unit:
+	python3 test/test_operations.py
+
+test: unit
 	test/scenarios.sh $(T)
 
 version:

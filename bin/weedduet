@@ -10,11 +10,15 @@ two file trees, and repairs the differences a partition can leave behind.
 Python 3.6+ standard library only.
 """
 import argparse
+import contextlib
+import fcntl
 import base64
+import calendar
 import concurrent.futures
 import hashlib
 import http.client
 import json
+import math
 import os
 import platform
 import re
@@ -52,11 +56,23 @@ def norm_url(u):
     return u.rstrip("/")
 
 
-def urls(args):
+def endpoint_id(url):
+    try:
+        u = urllib.parse.urlsplit(url)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username is not None or u.query or u.fragment:
+            raise ValueError
+        return u.scheme, u.hostname.rstrip("."), u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/")
+    except ValueError:
+        die("expected an HTTP(S) filer URL without credentials, query or fragment")
+
+
+def urls(args, allow_same=False):
     a = norm_url(args.a or os.environ.get("WEEDDUET_A_URL"))
     b = norm_url(args.b or os.environ.get("WEEDDUET_B_URL"))
     if not a or not b:
         die("set WEEDDUET_A_URL and WEEDDUET_B_URL (filer addresses, e.g. http://node-a:8888) or pass --a/--b")
+    if endpoint_id(a) == endpoint_id(b) and not allow_same:
+        die("both URLs identify the same filer")
     return a, b
 
 
@@ -74,35 +90,69 @@ def call(method, url, data=None, headers=None, timeout=30):
         return e.code, e.read()
 
 
-def list_dir(base, path, timeout=30):
+def list_dir(base, path, timeout=30, one_page=False):
     """All entries directly under a directory, following pagination."""
-    out, last = [], ""
+    out, last, seen = [], "", set()
     d = path if path.endswith("/") else path + "/"
     while True:
         url = "%s%s?limit=1000&lastFileName=%s" % (base, qpath(d), urllib.parse.quote(last, safe=""))
         st, body = call("GET", url, headers={"Accept": "application/json"}, timeout=timeout)
-        if st == 404:
-            return out
+        if st == 404 and not last and d != "/":
+            raise FileNotFoundError("directory missing: %s" % d)
         if st != 200:
             raise OSError("list %s%s: HTTP %s" % (base, d, st))
-        doc = json.loads(body.decode("utf-8"))
-        entries = doc.get("Entries") or []
+        try:
+            doc = json.loads(body.decode("utf-8"))
+        except ValueError:
+            raise OSError("invalid listing for %s" % d)
+        if not isinstance(doc, dict) or "Entries" not in doc:
+            raise OSError("missing directory entries for %s" % d)
+        if type(doc.get("ShouldDisplayLoadMore", False)) is not bool:
+            raise OSError("invalid pagination flag for %s" % d)
+        entries = doc["Entries"] if doc["Entries"] is not None else []
+        if not isinstance(entries, list):
+            raise OSError("invalid directory entries for %s" % d)
+        for entry in entries:
+            p = entry.get("FullPath") if isinstance(entry, dict) else None
+            child = p[len(d):] if isinstance(p, str) and p.startswith(d) else ""
+            if child in ("", ".", "..") or "/" in child or p in seen:
+                raise OSError("unexpected or repeated directory entry under %s" % d)
+            seen.add(p)
         out.extend(entries)
-        if not doc.get("ShouldDisplayLoadMore") or not entries:
+        if not doc.get("ShouldDisplayLoadMore"):
             return out
-        last = doc.get("LastFileName") or entries[-1]["FullPath"].rsplit("/", 1)[-1]
+        if not entries or one_page:
+            raise OSError("incomplete listing for %s" % d)
+        cursor = doc.get("LastFileName") or entries[-1]["FullPath"].rsplit("/", 1)[-1]
+        if not isinstance(cursor, str) or cursor == last:
+            raise OSError("pagination stalled for %s" % d)
+        last = cursor
 
 
 def entry_sig(e):
     """A content signature that is the same on both nodes for the same bytes."""
-    if e.get("Md5"):
-        return "md5:" + base64.b64decode(e["Md5"]).hex()
-    chunks = sorted(e.get("chunks") or [], key=lambda c: c.get("offset", 0))
-    if chunks:
-        return "chunks:" + ",".join("%s@%s" % (c.get("e_tag", ""), c.get("offset", 0)) for c in chunks)
-    if e.get("Content"):
-        return "inline:" + e["Content"]
-    return "empty"
+    try:
+        if e.get("Md5"):
+            digest = base64.b64decode(e["Md5"], validate=True)
+            if len(digest) != 16:
+                raise ValueError
+            return "md5:" + digest.hex()
+        chunks = sorted(e.get("chunks") or [], key=lambda c: c.get("offset", 0))
+        if chunks:
+            if not all(isinstance(c.get("e_tag"), str) and c["e_tag"] and
+                       type(c.get("offset", 0)) is int and c.get("offset", 0) >= 0 for c in chunks):
+                raise ValueError
+            return "chunks:" + ",".join("%s@%s" % (c["e_tag"], c.get("offset", 0)) for c in chunks)
+        if e.get("Content"):
+            data = base64.b64decode(e["Content"], validate=True)
+            if len(data) != e.get("FileSize"):
+                raise ValueError
+            return "inline:" + hashlib.sha256(data).hexdigest()
+        if e.get("FileSize") == 0:
+            return "empty"
+    except (ValueError, AttributeError, TypeError):
+        pass
+    raise OSError("missing or invalid content signature for %s" % e["FullPath"])
 
 
 def is_local(path):
@@ -110,23 +160,42 @@ def is_local(path):
     return any(p.startswith(x) for x in LOCAL_PREFIXES)
 
 
+class MissingScope(FileNotFoundError):
+    """The requested root directory is absent."""
+
+
 def walk(base, root, workers=8):
     """Map of path -> (kind, size, signature, mtime) for everything under root."""
     tree = {}
-    pending = [root.rstrip("/") or "/"]
+    scope = root.rstrip("/") or "/"
+
+    def read_directory(path):
+        try:
+            return list_dir(base, path)
+        except FileNotFoundError as e:
+            if path == scope:
+                raise MissingScope(str(e))
+            raise
+
+    pending = [scope]
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         while pending:
             batch, pending = pending, []
-            for entries in pool.map(lambda d: list_dir(base, d), batch):
+            for entries in pool.map(read_directory, batch):
                 for e in entries:
                     p = e["FullPath"]
                     if is_local(p):
                         continue
+                    if (type(e.get("Mode", 0)) is not int or type(e.get("FileSize", 0)) is not int
+                            or e.get("FileSize", 0) < 0 or not isinstance(e.get("Mtime", ""), str)):
+                        raise OSError("invalid file metadata for %s" % p)
                     if e.get("Mode", 0) & MODE_DIR:
                         tree[p] = ("dir", 0, "", e.get("Mtime", ""))
                         pending.append(p)
                     else:
-                        tree[p] = ("file", e.get("FileSize", 0), entry_sig(e), e.get("Mtime", ""))
+                        if "FileSize" not in e:
+                            raise OSError("missing size for %s" % p)
+                        tree[p] = ("file", e["FileSize"], entry_sig(e), e.get("Mtime", ""))
     return tree
 
 
@@ -144,7 +213,21 @@ def diff_trees(ta, tb):
 
 
 def compare(a, b, root):
-    ta, tb = walk(a, root), walk(b, root)
+    # An explicit scope can be absent on one side. Preserve even an empty
+    # directory in the plan. A child disappearing mid-walk invalidates the scan.
+    def read_scope(base):
+        try:
+            return walk(base, root)
+        except MissingScope:
+            return None
+
+    ta, tb = read_scope(a), read_scope(b)
+    if ta is None and tb is None:
+        raise OSError("directory missing on both filers: %s" % root)
+    if ta is None or tb is None:
+        present = ta if ta is not None else tb
+        present[root.rstrip("/")] = ("dir", 0, "", "")
+        ta, tb = ta or {}, tb or {}
     return ta, tb, diff_trees(ta, tb)
 
 
@@ -162,7 +245,7 @@ def cmd_verify(args):
     a, b = urls(args)
     try:
         ta, tb, (only_a, only_b, kind, differ) = compare_wait(a, b, args.path, args.wait)
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         die("cannot read a filer: %s" % e)
     files_a = sum(1 for v in ta.values() if v[0] == "file")
     files_b = sum(1 for v in tb.values() if v[0] == "file")
@@ -193,9 +276,18 @@ def cmd_verify(args):
     return 0
 
 
-def copy_file(src, dst, path, timeout=300):
+def copy_file(src, dst, path, expected, signature, timeout=300):
     """Copy one file from one filer to the other through the filer HTTP API."""
     with tempfile.TemporaryFile() as tmp:
+        digest = None
+        if signature.startswith("md5:"):
+            # Compare to the filer's existing checksum, never use it as a trust credential.
+            try:
+                digest = hashlib.md5(usedforsecurity=False)
+            except TypeError:  # Python before 3.9
+                digest = hashlib.md5()
+        elif signature.startswith("inline:"):
+            digest = hashlib.sha256()
         req = urllib.request.Request(src + qpath(path))
         with urllib.request.urlopen(req, timeout=timeout) as r:
             ctype = r.headers.get("Content-Type") or "application/octet-stream"
@@ -204,13 +296,19 @@ def copy_file(src, dst, path, timeout=300):
                 if not buf:
                     break
                 tmp.write(buf)
+                if digest:
+                    digest.update(buf)
         size = tmp.tell()
+        if size != expected:
+            raise OSError("source size changed or download incomplete (expected %d, got %d)" % (expected, size))
+        if digest and digest.hexdigest() != signature.split(":", 1)[1]:
+            raise OSError("the source checksum changed since the comparison")
         tmp.seek(0)
         u = urllib.parse.urlsplit(dst)
         cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         conn = cls(u.netloc, timeout=timeout)
         try:
-            conn.request("PUT", qpath(path), body=tmp, headers={"Content-Length": str(size), "Content-Type": ctype})
+            conn.request("PUT", u.path.rstrip("/") + qpath(path), body=tmp, headers={"Content-Length": str(size), "Content-Type": ctype})
             st = conn.getresponse()
             st.read()
             if st.status not in (200, 201, 204):
@@ -238,7 +336,7 @@ def cmd_repair(args):
         # A delete that has not arrived yet looks exactly like a missing file, and
         # copying it back would undo the delete. So: replication must be working,
         # and a path is repaired only if it differs the same way twice in a row.
-        if not args.force:
+        if not args.force and not args.dry_run:
             for label, src, dst in (("A -> B", a, b), ("B -> A", b, a)):
                 if canary(src, dst, 15) is None:
                     die("replication %s is not working. Repairing now could bring back files whose "
@@ -247,11 +345,15 @@ def cmd_repair(args):
         if any(first):
             time.sleep(args.settle)
             ta2, tb2, second = compare(a, b, args.path)
-            same = lambda p: ta.get(p) == ta2.get(p) and tb.get(p) == tb2.get(p)
-            only_a, only_b, kind, differ = [[p for p in x if p in y and same(p)] for x, y in zip(first, second)]
+            def same(p):
+                return ta.get(p) == ta2.get(p) and tb.get(p) == tb2.get(p)
+            stable = [sorted(p for p in set(x).intersection(y) if same(p)) for x, y in zip(first, second)]
+            if sum(map(len, stable)) != sum(map(len, second)):
+                die("some paths are still changing. Pause writes and retry. Nothing copied.", 1)
+            only_a, only_b, kind, differ = stable
         else:
             only_a, only_b, kind, differ = first
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         die("cannot read a filer: %s" % e)
     plan = []  # (source url, target url, path, kind, reason)
     for p in only_a:
@@ -279,6 +381,8 @@ def cmd_repair(args):
     if not plan:
         print("nothing to repair" if not kind else "nothing weedduet can repair")
         return 1 if kind else 0
+    if args.max_paths is not None and len(plan) > args.max_paths:
+        die("%d paths exceed --max-paths %d. Nothing copied." % (len(plan), args.max_paths), 1)
     plan.sort(key=lambda t: (t[2].count("/"), t[2]))  # parents before children
     failed = 0
     for src, dst, p, k, reason in plan:
@@ -290,7 +394,8 @@ def cmd_repair(args):
             if k == "dir":
                 make_dir(dst, p)
             else:
-                copy_file(src, dst, p)
+                _, size, signature, _ = (ta if src == a else tb)[p]
+                copy_file(src, dst, p, size, signature)
             print("copied %s  %s  (%s)" % (arrow, p, reason))
         except (OSError, http.client.HTTPException) as e:
             failed += 1
@@ -322,6 +427,91 @@ def canary(src, dst, timeout):
             call("DELETE", src + name, timeout=10)
         except OSError:
             pass
+
+
+# ---------------------------------------------------------------- read-only monitoring
+
+METRIC_HELP = {
+    "heartbeat_age_seconds": "Age of the oldest replicated heartbeat in seconds.",
+}
+
+
+def gauge(name, description):
+    print("# HELP %s %s" % (name, description))
+    print("# TYPE %s gauge" % name)
+
+
+def check_result(args, nodes, reasons, **metrics):
+    """Only fixed identifiers and numeric measurements may cross this boundary."""
+    tool = "weedduet"
+    reasons = sorted(set(reasons))
+    healthy = not reasons and all(nodes.values())
+    if args.json:
+        print(json.dumps({"schema": 1, "tool": tool, "healthy": healthy, "nodes": nodes,
+                          "reasons": reasons, "metrics": metrics}, sort_keys=True))
+    elif args.prometheus:
+        gauge("duet_healthy", "Whether both probes passed all configured replication checks.")
+        print('duet_healthy{tool="%s"} %d' % (tool, healthy))
+        gauge("duet_node_up", "Whether the node answered the read-only probe.")
+        for node, up in sorted(nodes.items()):
+            print('duet_node_up{tool="%s",node="%s"} %d' % (tool, node, up))
+        if reasons:
+            gauge("duet_fault", "An active fault reported by the replication check.")
+        for reason in reasons:
+            print('duet_fault{tool="%s",reason="%s"} 1' % (tool, reason))
+        for key, value in sorted(metrics.items()):
+            name = "duet_%s_%s" % (tool, key)
+            gauge(name, METRIC_HELP[key])
+            print("%s %s" % (name, value))
+    else:
+        print("HEALTHY" if healthy else "DEGRADED " + " ".join(reasons))
+        if metrics:
+            print(" ".join("%s=%s" % item for item in sorted(metrics.items())))
+    return 0 if healthy else 1
+
+
+def check_limit(value):
+    if not re.fullmatch(r"[0-9]{1,18}", value):
+        raise argparse.ArgumentTypeError("expected a nonnegative integer of at most 18 digits")
+    return int(value)
+
+
+def heartbeat_times(base, timeout):
+    # Use the timestamps of the existing replicated ticks. A successful HTTP
+    # request to each filer alone says nothing about either sync process.
+    try:
+        entries = list_dir(base, TICK_DIR, timeout, one_page=True)
+        ticks = {}
+        for e in entries:
+            path = e["FullPath"]
+            if path.startswith(TICK_DIR + "/tick-") and not (e.get("Mode", 0) & MODE_DIR):
+                ticks[path] = calendar.timegm(time.strptime(e["Mtime"], "%Y-%m-%dT%H:%M:%SZ"))
+        return ticks
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, OverflowError):
+        return None
+
+
+def cmd_check(args):
+    a, b = urls(args, allow_same=True)
+    if endpoint_id(a) == endpoint_id(b):
+        return check_result(args, {"a": False, "b": False}, ["node_identity"])
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        reads = [pool.submit(heartbeat_times, u, args.timeout) for u in (a, b)]
+        left, right = [task.result() for task in reads]
+    nodes = {"a": left is not None, "b": right is not None}
+    faults = [side + "_unavailable" for side, up in nodes.items() if not up]
+    if faults:
+        return check_result(args, nodes, faults)
+    if len(left) != 2 or set(left) != set(right):
+        return check_result(args, nodes, ["heartbeat_sources"])
+    now = int(time.time())
+    timestamps = list(left.values()) + list(right.values())
+    if max(timestamps) > now + 5:
+        faults.append("clock_skew")
+    age = max(0, now - min(timestamps))
+    if age > args.max_age_seconds:
+        faults.append("heartbeat_stale")
+    return check_result(args, nodes, faults, heartbeat_age_seconds=age)
 
 
 def cmd_status(args):
@@ -422,7 +612,19 @@ def need_runtime(args):
         die("%s is not installed on this host. Pass --runtime podman|docker or set WEEDDUET_RUNTIME." % args.runtime)
 
 
+def filer_probe(args):
+    """Find the published HTTP port before starting either container."""
+    for mapping in publishes(args):
+        match = re.fullmatch(r"(?:(\[[0-9a-fA-F:.]+\]|[0-9.]*):)?([0-9]{1,5}):8888(?:/tcp)?", mapping)
+        if match and 0 < int(match[2]) <= 65535:
+            host = match[1] or "127.0.0.1"
+            host = {"0.0.0.0": "127.0.0.1", "[::]": "[::1]"}.get(host, host)
+            return "http://%s:%s/" % (host, match[2])
+    die("up requires a fixed filer HTTP port, e.g. --publish 127.0.0.1:8888:8888")
+
+
 def cmd_up(args):
+    url = filer_probe(args)
     server, sync = run_cmds(args)
     if args.dry_run:
         print(" ".join(shlex.quote(x) for x in server))
@@ -434,38 +636,99 @@ def cmd_up(args):
         if r.returncode != 0:
             die("%s failed:\n%s" % (" ".join(c[:4]), r.stdout))
         if c is server:
-            port = publishes(args)[0].split(":")[-2]
-            host = publishes(args)[0].split(":")[0] if publishes(args)[0].count(":") == 2 else "127.0.0.1"
             deadline = time.time() + 90
             while True:
                 try:
-                    if call("GET", "http://%s:%s/" % (host, port), timeout=3)[0] == 200:
+                    if call("GET", url, timeout=3)[0] == 200:
                         break
                 except OSError:
                     pass
                 if time.time() > deadline:
-                    die("the filer did not answer on %s:%s within 90s; see `%s logs %s`" % (host, port, args.runtime, args.name))
+                    die("the filer did not answer on %s within 90s. See `%s logs %s`" % (url, args.runtime, args.name))
                 time.sleep(1)
     print("%s: SeaweedFS and its sync from %s are running" % (args.name, peer_addr(args.peer)))
     return 0
 
 
+def stop_container(runtime, name, grace, remove=True):
+    """Confirm identity and shutdown. An unavailable runtime is not evidence of a stopped node."""
+    def call(*cmd):
+        try:
+            return subprocess.run([runtime] + list(cmd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=grace + 60)
+        except (OSError, subprocess.TimeoutExpired):
+            die("cannot confirm %s stopped. Check %s before continuing" % (name, runtime), 1)
+
+    def inspect(target):
+        p = call("container", "inspect", target)
+        if p.returncode:
+            # Treat a missing name as an idempotent stop only when the runtime
+            # can list its containers and the name really is absent.
+            listing = call("container", "ls", "-a", "--format", "{{.Names}}")
+            if listing.returncode == 0 and name not in listing.stdout.decode("utf-8", "replace").splitlines():
+                return None
+            die("cannot inspect %s. Check the runtime and any systemd unit before continuing" % name, 1)
+        try:
+            info = json.loads(p.stdout.decode())[0]
+            cid = info["Id"]
+            mounts = {m["Destination"] for m in info["Mounts"]}
+            cmd = info["Config"]["Cmd"]
+            if name.endswith("-sync") and cmd and cmd[0] == "-c":
+                matches = len(cmd) == 2 and "exec weed filer.sync " in cmd[1]
+            else:
+                matches = "/data" in mounts and cmd[:2] == ["server", "-dir=/data"]
+            if matches and info["Name"].lstrip("/") == name and re.fullmatch("[a-f0-9]{64}", cid):
+                return cid, info["State"]["Status"]
+        except (ValueError, IndexError, KeyError, TypeError, AttributeError):
+            pass
+        die("cannot confirm %s is a weedduet container. Check its name and mounts" % name, 1)
+
+    current = inspect(name)
+    if not current:
+        return False
+    cid, status = current
+    stopped = ("exited", "stopped", "created", "configured")
+    if status not in stopped:
+        if call("stop", "-t", str(grace), cid).returncode:
+            die("failed to stop %s. Inspect it before continuing" % name, 1)
+        current = inspect(cid)
+        if not current:
+            return True
+        if current[0] != cid or current[1] not in stopped:
+            die("cannot confirm %s stopped. Check its restart policy and any systemd unit" % name, 1)
+    if remove and call("rm", "-v", cid).returncode:
+        die("failed to remove %s. Inspect the stopped container and any systemd unit" % name, 1)
+    return True
+
+
 def cmd_down(args):
-    need_runtime(args)
-    for c in (args.name + "-sync", args.name):
-        # `podman rm` takes the stop timeout itself; `docker rm` has no -t (it fails
-        # with "unknown shorthand flag" and removes nothing), so: stop, then rm.
-        # -v: the image declares VOLUME /data, so the sync container gets an anonymous
-        # volume, and without -v every down/up cycle leaves one behind (53 of them on
-        # the test host). -v does not touch a named volume or a host directory.
-        if args.runtime == "docker":
-            cmds = [["docker", "stop", "-t", "30", c], ["docker", "rm", "-f", "-v", c]]
-        else:
-            cmds = [[args.runtime, "rm", "-f", "-v", "-t", "30", c]]
-        for cmd in cmds:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print("%s: containers removed, data kept in %s" % (args.name, args.data))
+    # Remove the sync container's anonymous image volume. Named volumes survive -v.
+    for name in (args.name + "-sync", args.name):
+        stop_container(args.runtime, name, 30)
+    print("%s: both containers are absent. Named data volumes and host directories were kept" % args.name)
     return 0
+
+
+def write_private(path, text):
+    """Publish complete files only. A failed write leaves the previous inode intact."""
+    parent = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".duet-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        tmp = None
+        directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if tmp is not None:
+            os.unlink(tmp)
 
 
 def cmd_quadlet(args):
@@ -482,16 +745,18 @@ def cmd_quadlet(args):
         % (VERSION, name, name, args.image, nets, pubs, vol, " ".join(server_args(args))))
     sync = (
         "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
-        "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\n\n"
+        "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\nPartOf=%s.service\n\n"
         "[Container]\nContainerName=%s-sync\nImage=%s\nNetwork=container:%s\nEntrypoint=/bin/sh\nExec=-c %s\n\n"
         "[Service]\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
-        % (VERSION, peer_addr(args.peer), name, name, name, name, args.image, name,
+        % (VERSION, peer_addr(args.peer), name, name, name, name, name, args.image, name,
            '"' + sync_script(args, "%%s").replace("\\", "\\\\").replace('"', '\\"') + '"'))
     out = os.path.expanduser(args.out)
+    if args.dry_run:
+        print("# %s.container\n%s\n# %s-sync.container\n%s" % (name, server, name, sync))
+        return 0
     os.makedirs(out, exist_ok=True)
     for fn, text in ((name + ".container", server), (name + "-sync.container", sync)):
-        with open(os.path.join(out, fn), "w") as f:
-            f.write(text)
+        write_private(os.path.join(out, fn), text)
         print("wrote " + os.path.join(out, fn))
     print("next: systemctl --user daemon-reload && systemctl --user start %s %s-sync" % (name, name))
     print("      loginctl enable-linger $USER    # or the containers stop when you log out")
@@ -676,6 +941,28 @@ def cmd_load(args):
     return 0
 
 
+@contextlib.contextmanager
+def operation_lock(name):
+    """Serialize local operators. Keep the inode so waiters always lock the same file."""
+    directory = os.path.expanduser("~/.cache/weedduet/locks")
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(directory, digest), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as e:
+        die("cannot open the operation lock: %s" % e, 1)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            die("busy: another local operation holds this lock. Check its outcome before retrying.", 1)
+        except OSError as e:
+            die("cannot acquire the operation lock: %s" % e, 1)
+        yield
+    finally:
+        os.close(fd)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="weedduet", description="SeaweedFS on two servers, no quorum, no shared volume.")
     ap.add_argument("--version", action="version", version="weedduet " + VERSION)
@@ -715,7 +1002,18 @@ def main():
     p = sub.add_parser("quadlet", help="write Podman Quadlet units for this node")
     node(p)
     p.add_argument("--out", default="~/.config/containers/systemd")
+    p.add_argument("--dry-run", action="store_true", help="print both units without writing any files")
     p.set_defaults(fn=cmd_quadlet)
+
+    p = sub.add_parser("check", help="read-only replication health for monitoring (no canary writes)")
+    pair(p)
+    fmt = p.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="one machine-readable report")
+    fmt.add_argument("--prometheus", action="store_true", help="Prometheus text format, including on failure")
+    p.add_argument("--timeout", type=int, default=5, metavar="S", help="timeout per probe in seconds (default 5)")
+    p.add_argument("--max-age-seconds", type=check_limit, default=30, metavar="N",
+                   help="fail above this age of the oldest replicated heartbeat, seconds (default 30)")
+    p.set_defaults(fn=cmd_check)
 
     p = sub.add_parser("status", help="are both nodes up, and does a write on one arrive on the other")
     pair(p)
@@ -736,8 +1034,9 @@ def main():
     p.add_argument("--wait", type=float, default=10, help="let replication settle for this long first (default 10)")
     p.add_argument("--settle", type=float, default=5, help="seconds between the two comparisons that must agree (default 5)")
     p.add_argument("--prefer", choices=["newer", "a", "b"], default="newer", help="who wins when content differs")
+    p.add_argument("--max-paths", type=check_limit, help="refuse the entire plan if more paths would be copied")
     p.add_argument("--force", action="store_true", help="repair even if replication is not working")
-    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--dry-run", action="store_true", help="read-only preview, skips the marker writes")
     p.set_defaults(fn=cmd_repair)
 
     def rt(p):
@@ -761,9 +1060,38 @@ def main():
     p.set_defaults(fn=cmd_load)
 
     args = ap.parse_args()
+    if args.cmd == "quadlet":
+        for value in vars(args).values():
+            for arg in value if isinstance(value, list) else (value,):
+                if isinstance(arg, str) and ("\r" in arg or "\n" in arg):
+                    ap.error("Quadlet arguments must fit on a single line")
+    if hasattr(args, "name") and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.name):
+        ap.error("--name must be a container name")
+    if args.cmd in ("up", "quadlet"):
+        if args.tick_seconds < 1 or args.volume_max < 0 or args.volume_size_limit_mb < 1:
+            ap.error("--tick-seconds and --volume-size-limit-mb must be positive and --volume-max nonnegative")
+    if args.cmd in ("verify", "repair"):
+        for field in ("wait", "settle"):
+            value = getattr(args, field, 0)
+            if not math.isfinite(value) or value < 0:
+                ap.error("--%s must be finite and nonnegative" % field)
+        root = args.path
+        path = root[:-1] if root.endswith("/") else root
+        if root != "/" and (not root.startswith("/") or is_local(root) or
+                            any(part in ("", ".", "..") for part in path[1:].split("/"))):
+            ap.error("--path must be an absolute user directory without empty, . or .. components")
+    if args.cmd == "check" and not 1 <= args.timeout <= 999:
+        ap.error("check: --timeout must be between 1 and 999 seconds")
     if not args.cmd:
         ap.print_help()
         return 2
+    if args.cmd in ("up", "down", "quadlet", "repair") and not getattr(args, "dry_run", False):
+        if args.cmd == "repair":
+            key = repr(sorted(endpoint_id(u) for u in urls(args)))
+        else:
+            key = args.name
+        with operation_lock(key):
+            return args.fn(args)
     return args.fn(args)
 
 

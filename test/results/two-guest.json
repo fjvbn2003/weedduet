@@ -1,0 +1,79 @@
+{
+  "observed_at": "2026-12-14T16:21:29+00:00",
+  "steps": [
+    {
+      "phase": "connected",
+      "elapsed_ms": 315,
+      "a": "v1",
+      "b": "v1",
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "heartbeat_age_seconds": 0
+        },
+        "nodes": {
+          "a": true,
+          "b": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "weedduet"
+      }
+    },
+    {
+      "phase": "partitioned",
+      "elapsed_ms": 5854,
+      "a": "v2",
+      "b": "v1",
+      "check": {
+        "healthy": false,
+        "metrics": {
+          "heartbeat_age_seconds": 6
+        },
+        "nodes": {
+          "a": true,
+          "b": true
+        },
+        "reasons": [
+          "heartbeat_stale"
+        ],
+        "schema": 1,
+        "tool": "weedduet"
+      }
+    },
+    {
+      "phase": "reconnected",
+      "elapsed_ms": 7427,
+      "a": "v2",
+      "b": "v2",
+      "check": {
+        "healthy": true,
+        "metrics": {
+          "heartbeat_age_seconds": 1
+        },
+        "nodes": {
+          "a": true,
+          "b": true
+        },
+        "reasons": [],
+        "schema": 1,
+        "tool": "weedduet"
+      }
+    }
+  ],
+  "verified": true,
+  "duration_ms": 8350,
+  "engine": "seaweedfs",
+  "tool": "weedduet",
+  "source_sha256": {
+    "bin/weedduet": "788aaed8cffff7444f73276833477a128cf5e7fced378a16a3b3724c6fc28629"
+  },
+  "image_tag": "docker.io/chrislusf/seaweedfs:3.85",
+  "image_id": "sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1",
+  "observers": "third guest",
+  "promtool": {
+    "version": "3.5.0",
+    "direct": "pass",
+    "collector": "pass"
+  }
+}

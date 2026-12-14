@@ -48,8 +48,7 @@ if command -v sha256sum >/dev/null 2>&1; then sha256() { sha256sum | cut -d' ' -
 else sha256() { shasum -a 256 | cut -d' ' -f1; }; fi
 
 rig_down() {
-  local i
-  for i in 1 2; do ct_rm 2 wd-a-sync wd-b-sync wd-a wd-b >/dev/null 2>&1; done
+  for _ in 1 2; do ct_rm 2 wd-a-sync wd-b-sync wd-a wd-b >/dev/null 2>&1; done
   $CT volume rm -f wd-a-data wd-b-data >/dev/null 2>&1
   $CT network rm -f wd-link wd-lan-a wd-lan-b >/dev/null 2>&1
   return 0
@@ -68,7 +67,7 @@ node_opts() { # the options that describe node a|b on the rig
 # shellcheck disable=SC2046
 node_up() { $W up $(node_opts "$1") >/dev/null; }   # the real `weedduet up`
 
-wait_http() { local i; for i in $(seq 90); do curl -sf -m 2 -o /dev/null "$1/" && return 0; sleep 1; done; echo "not up: $1" >&2; return 1; }
+wait_http() { for _ in $(seq 90); do curl -sf -m 2 -o /dev/null "$1/" && return 0; sleep 1; done; echo "not up: $1" >&2; return 1; }
 
 rig_up() {
   rig_down
@@ -110,7 +109,7 @@ wait_code() { # wait_code URL PATH CODE [SECONDS]
 }
 
 # both directions replicate (the sync containers restart until their peer answers)
-wait_sync() { local i; for i in $(seq 60); do $W status --timeout 3 >/dev/null 2>&1 && return 0; sleep 1; done; echo "sync not working" >&2; return 1; }
+wait_sync() { for _ in $(seq 60); do $W status --timeout 3 >/dev/null 2>&1 && return 0; sleep 1; done; echo "sync not working" >&2; return 1; }
 mtime() { curl -s -m 20 -H 'Accept: application/json' "$1$(dirname "$2")/?limit=1000" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((e["Mtime"] for e in d.get("Entries") or [] if e["FullPath"]==sys.argv[1]), "-"))' "$2"; }
 show() { # show PATH -> "A=<code>:<body>  B=<code>:<body>"
   printf 'A=%s:%s  B=%s:%s' "$(code $A "$1")" "$(get $A "$1" | head -c 40 | tr '\n' ' ')" "$(code $B "$1")" "$(get $B "$1" | head -c 40 | tr '\n' ' ')"

@@ -1,5 +1,7 @@
 # Test logs
 
+[Two-guest trial](operations.md) · [Machine-readable evidence](two-guest.json)
+
 The complete output of the `test/scenarios.sh` runs behind the numbers in the
 README and in `docs/scenarios.md`.
 

@@ -91,12 +91,22 @@ larger content signature wins.
 
 ## verify
 
-Both trees are listed through the filer's JSON directory listing, and each
-file is reduced to (size, MD5). The MD5 is the one the filer stores with the
-entry; for an entry without one, the chunk ETags in offset order are used.
-File contents are not downloaded. Paths that are local to a node are left
-out: `/topics/.system/` (the filer's own change log) and `/.weedduet/`
-(heartbeats and status markers).
+The comparison walks the filer's paginated JSON listings. It compares
+size and content signature, using the filer's MD5, ordered chunk ETags or
+a SHA-256 digest of inline content. An empty file may have no checksum.
+The walker rejects malformed metadata, missing signatures on nonempty files
+and repeated or stalled pages. An explicit directory missing on both
+filers is an error. Missing on only one side, the directory itself is
+included even if it is empty. The tool excludes `/topics/.system/` and
+`/.weedduet/`, which hold local change logs, heartbeats and test markers.
+
+A repair preview skips the write probes. With a real repair the tool checks
+both directions unless `--force` is set. It compares twice and refuses a
+changing plan. `--max-paths` counts the directories and files to copy in
+both directions together. The tool downloads each file into a temporary
+file, checks its expected size and any available whole-file digest, then
+uploads it. A failure can leave previously copied paths in place.
+Keep writers paused and verify afterwards. See the [runbook](operations.md).
 
 ## bundle and load
 

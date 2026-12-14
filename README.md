@@ -2,14 +2,12 @@
 
 [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
-SeaweedFS on two servers. No third node, no quorum, no shared volume, no
-Pacemaker, no Kubernetes. Podman (rootless) or Docker is all it needs.
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md)
 
-Each server runs its own complete SeaweedFS (master, volume server, filer, S3
-gateway) and continuously pulls the other server's changes with SeaweedFS's
-own `weed filer.sync`. Both servers accept reads and writes all the time. When
-one server or the link between them is down, the other keeps working alone;
-when they reconnect, they exchange what they missed.
+**Keep a local copy of your files at two sites with SeaweedFS.** Each
+site can read and write during an outage. When the link returns, compare
+both file trees, preview conflicts and cap the number of paths a repair can
+touch. Run the pair with rootless Podman or Docker.
 
 weedduet is one Python file (standard library only) that
 
@@ -23,7 +21,7 @@ weedduet is one Python file (standard library only) that
 - packs the image and itself for servers without internet access and loads
   them there (`bundle`, `load`).
 
-[한국어 문서](README.ko.md) · [Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Examples](examples/README.md) · [Changelog](CHANGELOG.md)
+[Design notes](docs/design.md) · [Measured scenarios](docs/scenarios.md) · [Examples](examples/README.md) · [Changelog](CHANGELOG.md)
 
 > **Read this first.** Two nodes cannot form a quorum, so weedduet does not
 > try. While the nodes cannot reach each other, both keep accepting writes.
@@ -82,8 +80,9 @@ both test hosts; the third was seen on one of them.
 ## Tested with
 
 Status: experimental (0.1.0). Every run below is `test/scenarios.sh` with both
-nodes as containers on **one** machine. It has not been measured between two
-real servers ([what was measured and what was not](docs/scenarios.md)).
+nodes as containers on **one** machine. A separate [two-VM trial](test/results/operations.md)
+kept both filers reachable from a third VM, broke the replication link and
+detected the stale copy by heartbeat age. [Scenario details](docs/scenarios.md).
 
 | Environment | Date (UTC) | weedduet | Runtime | SeaweedFS image | Result | Log |
 |---|---|---|---|---|---|---|
@@ -203,6 +202,23 @@ systemctl --user start weedduet weedduet-sync
 loginctl enable-linger "$USER"     # without this the containers stop when you log out
 ```
 
+## Monitor an existing pair
+
+Use `check` for periodic, read-only monitoring of age of the two replicated heartbeats on both filers.
+`status` attempts a real test write by default.
+
+```sh
+bin/weedduet check --json
+bin/weedduet check --prometheus --max-age-seconds 30
+```
+
+A healthy check exits 0. A degraded check exits 1. The threshold above is an example.
+Use `repair --dry-run --max-paths 50` to inspect a plan without even a marker write. Stop writers and review deletes before copying.
+
+See the [operations guide](docs/operations.md) for metrics and recovery steps.
+To try a partition on a disposable pair, run
+`./duet-lab run seaweedfs --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).
+
 ## Commands
 
 | Command | What it does |
@@ -210,9 +226,10 @@ loginctl enable-linger "$USER"     # without this the containers stop when you l
 | `up --peer HOST` | Starts this node: one container with SeaweedFS, one that pulls the peer's changes and writes a heartbeat. `--dry-run` prints the two `run` lines. |
 | `quadlet --peer HOST` | Writes the same two containers as Podman Quadlet units. |
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
+| `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
 | `verify [--wait N] [--path /dir]` | Compares both trees: names, kinds, sizes, MD5. Exit 0 identical, 1 different. |
-| `repair [--dry-run]` | Copies what is missing or older so both trees match. See below. |
+| `repair [--dry-run] [--max-paths N]` | Copies what is missing or older so both trees match. See below. |
 | `version` | Prints the versions of weedduet, Python, the host, the runtime, the image (id, digest, platform) and the SeaweedFS inside it. No host name, no address. |
 | `bundle [--out DIR]` | Saves the image, this script, `bundle.json` and `SHA256SUMS` into a directory. |
 | `load DIR` | Checks a bundle's checksums and CPU architecture, then loads its image. |
@@ -294,8 +311,7 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 - **The other node's copy lags.** Milliseconds in normal operation. After a
   reconnect it took between 0.3 s and 26.4 s in the tests until both sides
   were identical again.
-- **Not measured yet:** two real machines with a real network between them,
-  SeaweedFS newer than 3.85, the S3 API during the scenarios, files with TTL,
+- **Still untested** — SeaweedFS newer than 3.85, the S3 API during the scenarios, files with TTL,
   SeaweedFS with `security.toml`, clock skew, trees larger than a few thousand
   files, files larger than 20 MB, rootless Docker, Podman on arm64, Docker on
   x86_64 outside the CI runner, a bundle made with one runtime and loaded with

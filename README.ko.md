@@ -2,14 +2,12 @@
 
 [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
-서버 두 대로 돌리는 SeaweedFS 입니다. 세 번째 노드도, 정족수도, 공유 볼륨도,
-Pacemaker 도, Kubernetes 도 쓰지 않습니다. Podman(rootless)이나 Docker 만 있으면
-됩니다.
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md)
 
-서버마다 SeaweedFS 한 벌(master, volume, filer, S3)을 통째로 따로 띄우고, 상대
-서버의 변경을 SeaweedFS 에 들어 있는 `weed filer.sync` 로 계속 당겨 옵니다. 두
-서버는 언제나 읽기와 쓰기를 모두 받습니다. 한쪽 서버나 둘 사이 회선이 죽으면
-남은 쪽이 혼자 계속 일하고, 다시 이어지면 그동안 놓친 변경을 서로 주고받습니다.
+**두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 회선이 끊겨도 각자 읽고 씁니다.**
+연결이 돌아오면 두 파일 트리를 비교하고 충돌을 미리 확인할 수 있습니다.
+복구 작업으로 바꿀 수 있는 경로 수도 제한할 수 있습니다.
+루트리스 Podman 또는 Docker에서 실행합니다.
 
 weedduet 은 파이썬 파일 하나(표준 라이브러리만 사용)이고, 다음 일을 합니다.
 
@@ -22,7 +20,7 @@ weedduet 은 파이썬 파일 하나(표준 라이브러리만 사용)이고, �
 - 인터넷이 없는 서버로 가져갈 수 있게 이미지와 도구를 묶고, 가져간 곳에서
   올립니다(`bundle`, `load`).
 
-[English](README.md) · [설계 노트](docs/design.md) · [실측한 시나리오](docs/scenarios.md) · [예시](examples/README.md) · [변경 기록](CHANGELOG.md)
+[설계 노트](docs/design.md) · [실측한 시나리오](docs/scenarios.md) · [예시](examples/README.md) · [변경 기록](CHANGELOG.md)
 
 > **먼저 읽어 주십시오.** 노드 두 대로는 정족수를 만들 수 없고, weedduet 은
 > 만들려고 하지도 않습니다. 두 노드가 서로 닿지 않는 동안에도 양쪽 모두 쓰기를
@@ -79,8 +77,9 @@ weedduet 은 파이썬 파일 하나(표준 라이브러리만 사용)이고, �
 ## 시험한 환경
 
 상태: 실험 단계(0.1.0)입니다. 아래의 모든 실행은 `test/scenarios.sh` 이고, 두
-노드는 **한 대의 기계** 안에서 컨테이너로 흉내 냈습니다. 실제 서버 두 대 사이에서는
-재지 못했습니다([잰 것과 재지 못한 것](docs/scenarios.md)).
+노드는 **한 대의 기계** 안에서 컨테이너로 흉내 냈습니다. [별도의 VM 두 대 시험](test/results/operations.md)에서는
+세 번째 VM에서 두 파일 서버에 각각 접속할 수 있었습니다. 서버 간 복제만 끊었을 때
+하트비트가 늦어지는 현상을 감지했습니다. [시나리오 세부 내용](docs/scenarios.md).
 
 | 환경 | 날짜(UTC) | weedduet | 런타임 | SeaweedFS 이미지 | 결과 | 로그 |
 |---|---|---|---|---|---|---|
@@ -198,6 +197,23 @@ systemctl --user start weedduet weedduet-sync
 loginctl enable-linger "$USER"     # 켜지 않으면 로그아웃할 때 컨테이너가 함께 멈춥니다
 ```
 
+## 운영 상태 확인
+
+설정이 끝나면 주기적인 점검에는 읽기 전용 `check`를 사용합니다.
+두 파일러에 복제된 하트비트의 경과 시간을 확인합니다. `status`는 기본적으로 실제 쓰기를 시도합니다.
+
+```sh
+bin/weedduet check --json
+bin/weedduet check --prometheus --max-age-seconds 30
+```
+
+정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
+표시 파일도 남기지 않는 `repair --dry-run --max-paths 50`으로 계획을 보고, 쓰기를 멈춘 뒤 삭제된 파일이 되살아나지 않는지 확인합니다.
+
+[운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
+[Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
+`./duet-lab run seaweedfs --report replay.html`로 임시 노드 두 대의 통신 단절을 재현할 수 있습니다.
+
 ## 명령
 
 | 명령 | 하는 일 |
@@ -205,9 +221,10 @@ loginctl enable-linger "$USER"     # 켜지 않으면 로그아웃할 때 컨테
 | `up --peer HOST` | 이 노드를 띄웁니다. SeaweedFS 컨테이너 하나, 상대의 변경을 당겨 오면서 심박을 쓰는 컨테이너 하나입니다. `--dry-run` 은 `run` 두 줄을 찍기만 합니다. |
 | `quadlet --peer HOST` | 같은 컨테이너 둘을 Podman Quadlet 유닛으로 씁니다. |
 | `down` | 컨테이너 둘과 동기화 컨테이너의 익명 볼륨을 지웁니다. 데이터 볼륨이나 디렉터리는 남습니다. |
+| `check [--json] [--max-age-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `status` | 두 filer 를 확인한 뒤, 노드마다 표시 파일을 쓰고 반대쪽에 도착하는 시간을 잽니다. 정상이면 0, 아니면 1 로 끝납니다. |
 | `verify [--wait N] [--path /dir]` | 두 트리의 이름·종류·크기·MD5 를 비교합니다. 같으면 0, 다르면 1 로 끝납니다. |
-| `repair [--dry-run]` | 없거나 오래된 쪽에 복사해서 두 트리를 맞춥니다. 아래 설명을 보십시오. |
+| `repair [--dry-run] [--max-paths N]` | 없거나 오래된 쪽에 복사해서 두 트리를 맞춥니다. 아래 설명을 보십시오. |
 | `version` | weedduet, Python, 호스트, 런타임, 이미지(id, digest, 플랫폼), 이미지 안의 SeaweedFS 판을 찍습니다. 호스트 이름과 주소는 찍지 않습니다. |
 | `bundle [--out DIR]` | 이미지, 이 스크립트, `bundle.json`, `SHA256SUMS` 를 한 폴더에 저장합니다. |
 | `load DIR` | 묶음의 체크섬과 CPU 아키텍처를 확인한 뒤 이미지를 올립니다. |
@@ -287,11 +304,11 @@ Podman 대 Docker 의 비교로 읽지 마십시오. 두 호스트는 거의 모
   (`repair` 뒤에) 양쪽에 파일이 남습니다.
 - **상대 노드의 사본은 늦습니다.** 평상시에는 밀리초 단위입니다. 다시 연결된
   뒤 양쪽이 같아질 때까지는 시험에서 0.3초에서 26.4초가 걸렸습니다.
-- **미실측:** 실제 서버 두 대와 그 사이의 실제 네트워크, 3.85 보다 새로운
+- **아직 검증하지 않은 범위**에는 3.85 보다 새로운
   SeaweedFS, 시나리오 도중의 S3 API, TTL 이 걸린 파일, `security.toml` 을 켠
   SeaweedFS, 시계 어긋남, 파일 수천 개를 넘는 트리, 20 MB 보다 큰 파일, rootless
   Docker, arm64 의 Podman, CI 러너 밖에서의 x86_64 Docker, 한 런타임으로 만든
-  묶음을 다른 런타임으로 올리는 일.
+  묶음을 다른 런타임으로 올리는 일이 포함됩니다.
 - **기본 설정에는 인증이 없습니다.** 포트를 열기 전에
   [SECURITY.md](SECURITY.md) 를 읽어 주십시오.
 - Podman 에서 `weed server` 는 SIGTERM 을 받고 30초 안에 멈추지 않아 런타임이
