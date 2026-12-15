@@ -68,6 +68,59 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.call("bash", "test/scenarios.sh", "t01").returncode, 78)
         self.assertEqual(self.log.read_text(), "")
 
+    def test_failed_partition_prints_only_warning_counts_and_stays_failed(self):
+        lib = self.root / "test/lib.sh"
+        lib.write_text(
+            """PASS=0; FAIL=0; CT=mock_logs; W=mock_verify
+WORK=$HOME; RIG=local; IMG=image
+mock_logs() {
+  if [[ $1 == --version ]]; then echo mock; return 0; fi
+  echo 'W1215 10:11:12.333333 filer_sink.go:133 replicate entry chunks /t02/b-10.txt: private-payload'
+  echo 'W1215 10:11:12.444444 filer_sink.go:133 replicate entry chunks /t02/b-10.txt: private-payload'
+  [[ $4 = local-a-sync ]]
+}
+mock_verify() {
+  if [[ $1 == version ]]; then return 0; fi
+  echo different;return 1
+}
+rig_up() { :; }
+rig_down() { :; }
+bad() { FAIL=$((FAIL + 1)); }
+run_scenario() { verify_fixture t02 100 1; }
+"""
+        )
+        result = self.call("bash", "test/scenarios.sh", "t02")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("a-sync distinct t02 paths with recent chunk warnings = 1", result.stdout)
+        self.assertIn("b-sync warning count unavailable", result.stdout)
+        self.assertIn("0 ok, 1 failed", result.stdout)
+        self.assertNotIn("private-payload", result.stdout + result.stderr)
+        self.assertNotIn("/t02/b-", result.stdout + result.stderr)
+        self.preserved()
+
+    def test_partial_transfer_accepts_only_new_test_pairs(self):
+        (self.root / "test/lib.sh").write_text("exit 78\n")
+        cmd = ("bash", "test/partial-transfer.sh")
+        for args in [
+            ("--copy",),
+            ("--apply",),
+            ("--copy-fixture", "another"),
+            ("--a", "https://example.org"),
+        ]:
+            self.assertEqual(self.call(*cmd, *args).returncode, 2)
+        for extra in [
+            {"WEEDDUET_TEST_PORT_A": "1/other"},
+            {"WEEDDUET_TEST_PORT_B": "65536"},
+            {"WEEDDUET_TEST_PORT_B": "00000"},
+            {"WEEDDUET_TEST_PORT_B": "18888"},
+            {"WEEDDUET_SYNC_EXTRA": "--peer not-this-pair"},
+        ]:
+            self.assertEqual(self.call(*cmd, "--copy-fixture", **extra).returncode, 2, extra)
+        self.assertEqual(self.call(*cmd).returncode, 78)
+        self.assertEqual(self.call(*cmd, "--copy-fixture").returncode, 78)
+        self.assertFalse(self.log.read_text())
+        self.preserved()
+
     def test_incomplete_scenarios_are_counted_as_failures(self):
         result = self.call("bash", "-uc", """
 . test/lib.sh

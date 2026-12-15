@@ -7,6 +7,15 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Reproduce a fresh heartbeat with missing payloads on an isolated SeaweedFS
+  3.85 pair. [Preview and rehearse a 28-file recovery](test/results/partial-transfer.md).
+  A failed partition check reports recent fixture warning counts without server log contents.
+- Wait for all six initial `001` volumes on both servers before the comparison
+  stops B. Check all six locations again after shutdown. A timeout remains a
+  failure. The client and the runtime's restart policy are unchanged.
+- Exercise S3 Quadlet previews from an installed copy even when a contributor's
+  checkout includes spaces. Check the refusal of unsafe installation paths.
+
 - Added `restore-missing`. Preview missing files against an independent
   tree digest, require an explicit `--apply` and read both copies again.
   [Limits and operator steps](docs/operations.md#restore-only-missing-files).

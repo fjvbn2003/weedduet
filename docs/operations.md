@@ -31,6 +31,11 @@ The probe lists `/.weedduet/tick/` on both filers and requires the same two dist
 - More than five seconds into the future is a `clock_skew` fault. Keep both servers and the observer synchronized.
 - The check reads only existing marker metadata. Two aliases of the same server can look healthy. Use independent addresses and confirm both directions with `status` when a write is appropriate.
 
+A healthy heartbeat cannot rule out older transfer gaps. Look for `replicate entry chunks` in each
+pull worker's logs, then [read the files against a reviewed inventory](#compare-against-a-reviewed-record).
+In one [controlled exercise](../test/results/partial-transfer.md), 28 files were missing while the
+heartbeats were fresh. Retain both copies and block writes until the discrepancy is explained.
+
 ## Collect from a scheduler
 
 With [Duet Lab](https://github.com/fjvbn2003/duet-lab) checked out alongside this repository, run the following once a minute as the same operator. Use a private writable directory already configured in node_exporter and readable by the exporter.

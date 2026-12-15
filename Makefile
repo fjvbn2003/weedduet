@@ -4,6 +4,8 @@
 #   make test               all failure scenarios (two SeaweedFS nodes as containers on this machine)
 #   make test T="t01 t03"   only these scenarios
 #   make compare            stop B on a native 001 cluster, then on two independent sites
+#   make partial            preview a 28-file gap after a partial transfer failure on SeaweedFS 3.85
+#   make partial-restore    exercise the approved copy on a new disposable pair
 #   make version            the versions a bug report needs
 #   make bundle             save the image and the tool into ./weedduet-bundle for servers without internet
 #   make clean              list retained runs, then use make clean RUN=<run-id>
@@ -14,7 +16,7 @@ SHELL := /bin/bash
 SCRIPTS := $(wildcard test/*.sh)
 RUNTIME := $(or $(WEEDDUET_RUNTIME),$(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker))
 
-.PHONY: lint unit test version bundle clean compare
+.PHONY: lint unit test version bundle clean compare partial partial-restore
 
 lint:
 	python3 -m py_compile bin/weedduet
@@ -34,6 +36,13 @@ unit:
 	python3 test/test_s3.py
 	python3 test/test_sandbox.py
 	python3 test/test_compare_volumes.py
+	python3 test/test_partial_transfer.py
+
+partial:
+	test/partial-transfer.sh
+
+partial-restore:
+	test/partial-transfer.sh --copy-fixture
 
 compare:
 	test/compare-volumes.sh

@@ -39,6 +39,29 @@ def placed(doc, expected):
     return len(found) == len(expected) and set(found) == expected
 
 
+def initial_volumes(doc, fid):
+    """SeaweedFS 3.85 allocates six writable volumes for two copies on a fresh master."""
+    topology = doc.get("Topology") if isinstance(doc, dict) else None
+    layouts = topology.get("Layouts") if isinstance(topology, dict) else None
+    if not isinstance(layouts, list) or len(layouts) != 1 or not isinstance(layouts[0], dict):
+        return ()
+    layout = layouts[0]
+    ids = layout.get("writables")
+    if (
+        layout.get("replication") != "001"
+        or layout.get("collection") != ""
+        or layout.get("ttl") != ""
+        or not isinstance(ids, list)
+        or len(ids) != 6
+        or not all(type(vid) is int and vid > 0 for vid in ids)
+        or len(set(ids)) != len(ids)
+        or not re.fullmatch("[1-9][0-9]*,[0-9a-f]+", fid)
+        or int(fid.split(",")[0]) not in ids
+    ):
+        return ()
+    return tuple(sorted(ids))
+
+
 def replication_error(code, body):
     try:
         error = json.loads(body).get("error")
@@ -56,8 +79,9 @@ def wait_for(check, reason, timeout=90):
     end = time.monotonic() + timeout
     while True:
         try:
-            if check():
-                return
+            result = check()
+            if result:
+                return result
         except (ConnectionError, TimeoutError, http.client.HTTPException):
             pass
         if time.monotonic() >= end:
@@ -136,6 +160,13 @@ class Pair:
         status, body = self.request(self.master, "/dir/lookup?volumeId=" + fid.split(",")[0])
         return status == 200 and placed(json.loads(body), {self.address[n] for n in nodes})
 
+    def ready_batch(self, fid):
+        status, body = self.request(self.master, "/dir/status")
+        if status != 200:
+            return ()
+        ids = initial_volumes(json.loads(body), fid)
+        return ids if ids and all(self.locations(str(vid), "ab") for vid in ids) else ()
+
     def both(self, path, data):
         wait_for(lambda: self.request(self.filer, path) == (200, data), "file on A")
         if self.cluster:
@@ -162,13 +193,21 @@ class Pair:
         wait_for(lambda: self.request(self.filer, "/base.bin", base)[0] in (200, 201), "initial upload")
         fid = self.both("/base.bin", base)
         print("Both copies of base.bin matched", flush=True)
+        if self.cluster:
+            # A correct first chunk can coexist with another volume still being
+            # allocated. Do not race B's shutdown against that registration.
+            batch = wait_for(lambda: self.ready_batch(fid), "initial 001 volume placement on A and B")
+            print("Six initial 001 volumes registered on A and B", flush=True)
         stopped = ("b",) if self.cluster else ("b-sync", "b")
         for n in stopped:
             self.run("stop", "-t", "30", self.names[n])
             if self.running(n):
                 raise RuntimeError("B still running")
         if self.cluster:
-            wait_for(lambda: self.locations(fid, "a"), "one remaining volume location")
+            wait_for(
+                lambda: all(self.locations(str(vid), "a") for vid in batch),
+                "only A registered for every initial 001 volume",
+            )
         if self.request(self.filer, "/base.bin") != (200, base):
             raise RuntimeError("Cannot read the existing file on A")
         print("B stopped, A still reads base.bin", flush=True)

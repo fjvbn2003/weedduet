@@ -55,6 +55,66 @@ class VolumeControls(unittest.TestCase):
                 self.assertIs(cv.placed(body, {a, b}), good)
                 self.assertIs(cv.placed(body, {a}), nodes == (a,))
 
+    def test_only_one_complete_default_001_batch_can_be_interrupted(self):
+        def batch(ids, **kwargs):
+            layout = dict(replication="001", collection="", ttl="", writables=ids)
+            layout.update(kwargs)
+            return {"Topology": {"Layouts": [layout]}}
+
+        whole = [11, 2, 3, 7, 5, 1]
+        self.assertEqual(cv.initial_volumes(batch(whole), "7,aa"), tuple(sorted(whole)))
+        for invalid in (
+            None, {}, {"Topology": None}, {"Topology": {"Layouts": []}},
+            {"Topology": {"Layouts": [None]}},
+            {"Topology": {"Layouts": [{"replication": "001"}]}},
+            batch(None), batch([]), batch([7]), batch(whole[:-1]), batch(whole + [6]),
+            batch([11, 2, 3, 7, 5, 7]), batch([11, 2, 3, 7, 5, 0]),
+            batch([11, 2, 3, 7, 5, True]), batch([11, 2, 3, 7, 5, "1"]),
+            batch(whole, replication="000"), batch(whole, collection="other"),
+            batch(whole, ttl="1h"),
+        ):
+            with self.subTest(document=invalid):
+                self.assertFalse(cv.initial_volumes(invalid, "7,aa"))
+        self.assertFalse(cv.initial_volumes(batch(whole), "4,aa"))
+        self.assertFalse(cv.initial_volumes(batch(whole), "1,/foo"))
+        doc = batch(whole)
+        doc["Topology"]["Layouts"] *= 2
+        self.assertFalse(cv.initial_volumes(doc, "7,aa"))
+
+    def test_master_must_confirm_both_nodes_for_every_initial_volume(self):
+        pair = object.__new__(cv.Pair)
+        pair.master = 10002
+        layout = dict(replication="001", collection="", ttl="", writables=[1, 2, 3, 4, 5, 6])
+        body = json.dumps({"Topology": {"Layouts": [layout]}}).encode()
+        pair.request = Mock(return_value=(503, body))
+        pair.locations = Mock(return_value=True)
+        self.assertFalse(pair.ready_batch("1,aa"))
+        pair.locations.assert_not_called()
+        pair.request.return_value = (200, body)
+        pair.locations.side_effect = lambda fid, nodes: fid != "6"
+        self.assertFalse(pair.ready_batch("1,aa"))
+        pair.locations = Mock(return_value=True)
+        self.assertEqual(pair.ready_batch("1,aa"), (1, 2, 3, 4, 5, 6))
+        pair.request.assert_called_with(10002, "/dir/status")
+        self.assertEqual([call.args for call in pair.locations.call_args_list],
+                         [(str(vid), "ab") for vid in range(1, 7)])
+
+    def test_incomplete_initial_allocation_never_stops_b(self):
+        pair = object.__new__(cv.Pair)
+        pair.cluster, pair.filer = True, 10001
+        pair.request = Mock(return_value=(200, b""))
+        pair.both = Mock(return_value="1,aa")
+        pair.ready_batch = Mock(return_value=())
+        pair.names = {"b": "pair-b"}
+        pair.run = Mock()
+        pair.running = Mock(return_value=False)
+        pair.locations = Mock(return_value=True)
+        with patch.object(cv.time, "monotonic", side_effect=[0, 0, 0, 91]):
+            with self.assertRaisesRegex(RuntimeError, "initial 001"):
+                pair.exercise()
+        pair.ready_batch.assert_called_once_with("1,aa")
+        pair.run.assert_not_called()
+
     def test_001_refusal_must_come_from_the_filer_and_explain_the_replicated_write(self):
         reason = {"error": "assign volume: failed to find writable volumes for replication:001"}
         self.assertTrue(cv.replication_error(500, json.dumps(reason).encode()))

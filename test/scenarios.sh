@@ -41,7 +41,7 @@ sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
     ok "read-only check reports both nodes and heartbeat_age_seconds"
   else bad "check --json: $report (rc=$probe_rc)"; fi
   report=$($W check --prometheus); probe_rc=$?
-  [ "$probe_rc" = 0 ] && echo "$report" | grep -Fxq 'duet_healthy{tool="weedduet"} 1' && ok "healthy Prometheus sample" || bad "check --prometheus: $report"
+  [ "$probe_rc" = 0 ] && grep -Fxq 'duet_healthy{tool="weedduet"} 1' <<< "$report" && ok "healthy Prometheus sample" || bad "check --prometheus: $report"
   $W check --a "$A" --b "$A" >/dev/null 2>&1; [ $? = 1 ] && ok "rejects the same filer twice" || bad "duplicate endpoints"
   check "verify says IDENTICAL" $W verify --wait 30
   check "read both copies of the moved and multi-chunk files" $W verify --path /t01 --read-data --max-bytes 50000000
@@ -87,6 +87,19 @@ verify_fixture() {
     ok "$name both copies match $count independent client receipts ($(( $(ms) - start )) ms including full reads)"
   else
     bad "$name did not match the client record: $output"
+    if [[ $name == t02 ]]; then
+      # Raw server logs can contain object names. Only count the known test paths.
+      local side warnings
+      for side in a b; do
+        if warnings=$(set -o pipefail; "$CT" logs --tail 1500 "$RIG-$side-sync" 2>&1 |
+            python3 test/partial_transfer.py diagnose); then
+          echo "  $side-sync distinct t02 paths with recent chunk warnings = $warnings"
+        else
+          echo "  $side-sync warning count unavailable"
+        fi
+      done
+      echo "  Keep the failure. See test/results/partial-transfer.md for a separate drill."
+    fi
     $W verify --path "/$name" --limit 10 || return 1
     return 1
   fi
@@ -266,7 +279,7 @@ t09() { echo "== t09 offline bundle: save the image, check it, load it"
   out=$($W load "$d" 2>&1) && ok "load checked the checksums and the image is there ($(echo "$out" | sed -n 's/^image id //p' | cut -c1-19))" || bad "load: $out"
   printf x >> "$d/$tar"
   out=$($W load "$d" 2>&1); rc=$?
-  [ $rc = 2 ] && echo "$out" | grep -q 'does not match SHA256SUMS' && ok "load refuses an image file that was changed after bundling" || bad "a damaged bundle was accepted (exit $rc): $out"
+  [ $rc = 2 ] && grep -q 'does not match SHA256SUMS' <<< "$out" && ok "load refuses an image file that was changed after bundling" || bad "a damaged bundle was accepted (exit $rc): $out"
   check "verify says IDENTICAL (the nodes kept running)" $W verify --wait 60
 }
 

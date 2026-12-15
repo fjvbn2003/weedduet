@@ -77,6 +77,9 @@ jobs:
           set -o pipefail
           test/scenarios.sh 2>&1 | tee "$RUNNER_TEMP/scenarios.log"
 
+      - name: Detect and restore an interrupted payload transfer on a fresh test pair
+        run: make partial-restore
+
       - name: Compare volume replication and independent filers
         run: make compare
 

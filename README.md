@@ -88,6 +88,11 @@ If a site is missing files, use [restore-missing](docs/operations.md#restore-onl
 to check both trees against an independently approved digest. The preview
 writes nothing. A conflict blocks the entire plan. [See the recovery test](test/results/restore-missing.md).
 
+**Can both heartbeats be fresh while files are missing?** In a [two-site drill](test/results/partial-transfer.md)
+A held 72 files and B held all 100. Use `make partial` on an isolated test host
+to see the 28 proposed copies. `make partial-restore` rehearses the recovery
+on a fresh pair. Both commands write only synthetic fixtures on new test sites.
+
 ## Tested with
 
 Status: experimental (0.1.0). Every run below is `test/scenarios.sh` with both
@@ -132,7 +137,13 @@ had different outcomes. A single SeaweedFS cluster with one master on A
 and volume placement `001` could still read the existing file. It refused
 the new upload when the second copy could not be placed. With two
 independent sites, A accepted it and B received it after restart.
-Run `make compare` to reproduce both cases.
+Run `make compare` to reproduce both cases. The native control waits for the
+[first six writable volumes](https://github.com/seaweedfs/seaweedfs/blob/3.85/weed/topology/volume_growth.go#L50-L56)
+in the pinned 3.85 test cluster to register on **both** servers. It then stops
+B and checks every placement again. A matching first file alone can arrive
+while other volumes are still being created. A timeout leaves the comparison
+inconclusive. Only an explicit replication error and an absent path count as
+a refused write.
 
 If you need two copies before accepting an upload, the native policy
 may be preferable. Plan separately for the single master's availability.

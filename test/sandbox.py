@@ -12,7 +12,7 @@ from pathlib import Path
 
 TOOL = "weedduet"
 PREFIX = "wd"
-CONTAINERS = "a-sync b-sync a b".split()
+CONTAINERS = "gap-sync a-sync b-sync a b".split()
 VOLUMES = "a-data b-data".split()
 NETWORKS = "link lan-a lan-b".split()
 UNITS = "b-sync b".split()

@@ -33,7 +33,9 @@ def sample(bucket="orders", write=False):
 
 class Policy(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        # Simulate an installed copy. A contributor's checkout (and TMPDIR)
+        # can contain characters that are forbidden in a generated user unit.
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.file = self.folder / "s3.json"
@@ -41,9 +43,9 @@ class Policy(unittest.TestCase):
         self.file.write_text(json.dumps(sample()))
         self.flags = ["--s3-config", str(self.file), "--s3-access", "read-only"]
 
-    def run_cli(self, *opts, ok=True):
+    def run_cli(self, *opts, ok=True, cli=CLI):
         result = subprocess.run(
-            [sys.executable, str(CLI), *opts],
+            [sys.executable, str(cli), *opts],
             capture_output=True,
             text=True,
             timeout=10,
@@ -165,8 +167,10 @@ class Policy(unittest.TestCase):
                 validate(str(self.file), "read-only")
 
     def test_preview_mounts_only_server_and_quadlet_binds_policy_digest(self):
+        cli = self.folder / "weedduet"
+        cli.write_bytes(CLI.read_bytes())
         for mode in ("up", "quadlet"):
-            out = self.run_cli(mode, "--peer", "b", "--dry-run", *self.flags)
+            out = self.run_cli(mode, "--peer", "b", "--dry-run", *self.flags, cli=cli)
             first, second = (
                 out.split("# weedduet-sync.container") if mode == "quadlet" else out.splitlines()
             )
@@ -175,11 +179,20 @@ class Policy(unittest.TestCase):
             self.assertIn("-s3.config=/etc/weedduet/s3.json", first)
             self.assertNotIn("s3.json", second)
             if mode == "quadlet":
+                self.assertIn(str(cli.resolve()) + " s3-check", first)
                 self.assertIn("ExecStartPre=", first)
                 self.assertIn("ExecStartPost=", first)
                 self.assertIn(hashlib.sha256(self.file.read_bytes()).hexdigest(), first)
             else:
                 self.assertIn("--restart no", first)
+
+    def test_quadlet_refuses_an_unsafe_script_path(self):
+        for name in ("two words", "percent%n", "two\nlines"):
+            cli = self.folder / name
+            cli.write_bytes(CLI.read_bytes())
+            with self.subTest(name=name):
+                out = self.run_cli("quadlet", "--peer", "b", "--dry-run", *self.flags, cli=cli, ok=False)
+                self.assertEqual(out, "")
 
     def test_reject_ambiguous_endpoint_untrusted_options_and_changed_config(self):
         cmd = ["up", "--peer", "b", "--dry-run", *self.flags]
