@@ -94,7 +94,13 @@ node_up() { local side=$1; shift; $W up $(node_opts "$side") "$@" >/dev/null; } 
 wait_http() { for _ in $(seq 90); do curl -sf -m 2 -o /dev/null "$1/" && return 0; sleep 1; done; echo "not up: $1" >&2; return 1; }
 
 setup_networks() {
-  $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+  # Only the LAN may carry the default route to published client ports.
+  # Detaching the inter-node link must not also remove the client route.
+  if [ "$CT" = docker ]; then
+    $CT network create --internal --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+  else
+    $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+  fi
   $CT network create ${RIG}-lan-a >/dev/null || return 1
   $CT network create ${RIG}-lan-b >/dev/null || return 1
 }
@@ -159,3 +165,16 @@ check() {
     printf '%s\n' "$out" | sed -n '1,30s/^/  | /p'
   fi
 }
+
+# An early return or a scenario with no checks must not silently pass.
+run_scenario() {
+  local before_pass=$PASS before_fail=$FAIL scenario_rc=0 scenario_skipped=0
+  "$1" || scenario_rc=$?
+  [ "$FAIL" = "$before_fail" ] || return 0
+  if [ "$scenario_rc" != 0 ]; then
+    bad "$1 returned $scenario_rc before completing"
+  elif [ "$PASS" = "$before_pass" ] && [ "$scenario_skipped" = 0 ]; then
+    bad "$1 produced no checks"
+  fi
+}
+skip_scenario() { scenario_skipped=1; echo "  skipped: $*"; }

@@ -34,6 +34,10 @@ and unit files to apply these defaults.
 
 - The peer is trusted completely. A compromised peer can rewrite or delete
   every file on this node, as with any replication.
+- `restore-missing` trusts the operator's digest and requires external
+  exclusion of concurrent writes. Protect the independent record. Check
+  for later deletions, freeze sync jobs and recheck after restarting them.
+  A conditional PUT header alone does not provide a distributed lock.
 - `weedduet repair` copies files with the access the filer URL gives it. It
   never deletes, and it refuses to run while replication is broken unless
   `--force` is given.

@@ -69,6 +69,12 @@ on this page describe the original rigs.
 
 ## Authenticated bucket access
 
+The current suite also tests a [same-size overwrite](../test/results/verify-scope.md)
+on both sides in t01. In t07 it requires at least 2,000 files per side.
+On Docker the shared link is an internal network so the client LAN keeps
+its gateway during isolation. In t10 the isolated client must reach both
+the Filer and the S3 service, and anonymous access must still be denied.
+
 Run `make test T=t10` to exercise the [S3 handoff](s3.md). The test
 provisions distinct keys, disconnects the reader, checks signed requests,
 freezes both writers and compares file contents before reopening writes

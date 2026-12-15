@@ -7,6 +7,29 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Added `restore-missing`. Preview missing files against an independent
+  tree digest, require an explicit `--apply` and read both copies again.
+  [Limits and operator steps](docs/operations.md#restore-only-missing-files).
+- Check fixture receipts against file contents after a cut and before
+  replacing the test disk. Refuse to simulate disk loss on unequal sites.
+
+- Compare a native two-volume `001` cluster with two independent sites
+  under the same upload and outage in `make compare`. Verify accepted
+  payloads again after B returns.
+
+- Reject an unknown scenario before starting any containers. Count an
+  incomplete run or an empty scenario as a test failure. Return 77 when
+  all requested scenarios are explicitly skipped.
+
+### Verification
+
+- `verify --read-data` reports a tree SHA-256 after a matching full read.
+  Check it against `--expect-sha256` to detect even a simultaneous change.
+  Set `--min-files` to reject a short tree and `--summary` to omit paths.
+- Reject overlapping Filer addresses, redirects and inconsistent SeaweedFS
+  3.85 pagination. Check the operator's [routing assumptions](docs/operations.md#compare-against-a-reviewed-record)
+  before upgrading a deployment behind a proxy.
+
 ### Changes to network defaults
 
 - **Breaking**. Publish the filer on loopback by default. Disable S3 unless

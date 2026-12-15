@@ -84,6 +84,7 @@ def exercise(stage, paths, hosts):
         request("b", "PUT", FIRST, 403, b"replaced")
         request("b", "DELETE", FIRST, 403)
     elif stage == "cut":
+        request("b", "GET", "/", 403, who="anonymous")
         request("a", "PUT", SECOND, 200, b"new")
         request("b", "GET", FIRST, 200, value=BODY)
         request("b", "GET", SECOND, 404)

@@ -1,0 +1,264 @@
+{
+  "schema": 1,
+  "sha256": {
+    "bin/weedduet": "9671fa9429bde4022a6f7c40da0cabf0eab0e176f905f1ed91a16ab1f008c839",
+    "test/lib.sh": "c99da3f9dbb1dfec7507131fb9b65834ac22bc7ce4c6eb935aca9272c5c918c4",
+    "test/scenarios.sh": "32503151eda078e5a5d68c0effcc4edb444a2db98983c058c083075c36fdc462",
+    "test/file_receipts.py": "2cad3c98352be6890d0bc0038512cb99906cc13d87deb2be0c6fabcf37daea32",
+    "test/sandbox.py": "4495f3f293480a214c7a63c6cf9ec1ca293d3238df9a7571f948dd72dffa0108",
+    "examples/review_tree.py": "3a167c884503ea6c3c06959132f333e33ea1a4ce47e302727790e16c368d16e5"
+  },
+  "observations": [
+    {
+      "test_started": "2026-12-15T05:44:38Z",
+      "os": "macOS 26.5.2",
+      "arch": "arm64",
+      "runtime": "docker",
+      "version": "29.7.2",
+      "image_id": "sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a",
+      "engine": "SeaweedFS 3.85",
+      "suite_checks": 53,
+      "suite_seconds": 453,
+      "t01": {
+        "same_length_overwrite_detected": true
+      },
+      "client_checks": {
+        "t02": {
+          "files": 100,
+          "verified_both": true,
+          "wait_and_read_ms": 7627
+        },
+        "t04": {
+          "files": 180,
+          "verified_both": true,
+          "wait_and_read_ms": 4737
+        },
+        "t05": {
+          "files": 300,
+          "verified_both": true,
+          "wait_and_read_ms": 1185
+        },
+        "t07": {
+          "files": 2000,
+          "verified_both": true,
+          "wait_and_read_ms": 8854
+        }
+      },
+      "t06": {
+        "refilled_files": 587
+      },
+      "t11": {
+        "path": "/t11",
+        "tree_sha256": "0bf03eebc55f58b77fdf9e0224c37272dd4d883d233dbbf52653a18aad0cc9ed",
+        "preview_missing": 27,
+        "rejected_other_directory": true,
+        "rejected_limit": 26,
+        "after_refusals": [
+          73,
+          100
+        ],
+        "approved_limit": 27,
+        "copies": 27,
+        "reconnected_and_verified": [
+          100,
+          100
+        ],
+        "repeated_apply_copies": 0
+      }
+    },
+    {
+      "test_started": "2026-12-15T05:42:05Z",
+      "os": "Rocky Linux 9.8",
+      "arch": "amd64",
+      "runtime": "podman",
+      "version": "5.8.2",
+      "image_id": "sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1",
+      "engine": "SeaweedFS 3.85",
+      "suite_checks": 57,
+      "suite_seconds": 501,
+      "t01": {
+        "same_length_overwrite_detected": true
+      },
+      "client_checks": {
+        "t02": {
+          "files": 100,
+          "verified_both": true,
+          "wait_and_read_ms": 1224
+        },
+        "t04": {
+          "files": 180,
+          "verified_both": true,
+          "wait_and_read_ms": 333
+        },
+        "t05": {
+          "files": 300,
+          "verified_both": true,
+          "wait_and_read_ms": 516
+        },
+        "t07": {
+          "files": 2000,
+          "verified_both": true,
+          "wait_and_read_ms": 3017
+        }
+      },
+      "t06": {
+        "refilled_files": 587
+      },
+      "t11": {
+        "path": "/t11",
+        "tree_sha256": "0bf03eebc55f58b77fdf9e0224c37272dd4d883d233dbbf52653a18aad0cc9ed",
+        "preview_missing": 27,
+        "rejected_other_directory": true,
+        "rejected_limit": 26,
+        "after_refusals": [
+          73,
+          100
+        ],
+        "approved_limit": 27,
+        "copies": 27,
+        "reconnected_and_verified": [
+          100,
+          100
+        ],
+        "repeated_apply_copies": 0
+      }
+    },
+    {
+      "test_started": "2026-12-15T05:52:52Z",
+      "os": "Ubuntu 24.04.5",
+      "arch": "amd64",
+      "runtime": "docker",
+      "version": "29.1.3",
+      "image_id": "sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a",
+      "engine": "SeaweedFS 3.85",
+      "suite_checks": 53,
+      "suite_seconds": 572,
+      "t01": {
+        "same_length_overwrite_detected": true
+      },
+      "client_checks": {
+        "t02": {
+          "files": 100,
+          "verified_both": true,
+          "wait_and_read_ms": 3934
+        },
+        "t04": {
+          "files": 180,
+          "verified_both": true,
+          "wait_and_read_ms": 10555
+        },
+        "t05": {
+          "files": 300,
+          "verified_both": true,
+          "wait_and_read_ms": 8555
+        },
+        "t07": {
+          "files": 2000,
+          "verified_both": true,
+          "wait_and_read_ms": 55696
+        }
+      },
+      "t06": {
+        "refilled_files": 587
+      },
+      "t11": {
+        "path": "/t11",
+        "tree_sha256": "0bf03eebc55f58b77fdf9e0224c37272dd4d883d233dbbf52653a18aad0cc9ed",
+        "preview_missing": 27,
+        "rejected_other_directory": true,
+        "rejected_limit": 26,
+        "after_refusals": [
+          73,
+          100
+        ],
+        "approved_limit": 27,
+        "copies": 27,
+        "reconnected_and_verified": [
+          100,
+          100
+        ],
+        "repeated_apply_copies": 0
+      }
+    }
+  ],
+  "two_hosts": {
+    "guests": 2,
+    "os": "Rocky Linux 9.8",
+    "runtime": "rootless Podman 5.8.2",
+    "selinux": "Enforcing",
+    "transport": "WireGuard",
+    "cli_sha256": "9671fa9429bde4022a6f7c40da0cabf0eab0e176f905f1ed91a16ab1f008c839",
+    "started": "2026-12-15T06:41:30+00:00",
+    "operations": [
+      {
+        "action": "preview",
+        "apply": false,
+        "exit_code": 1,
+        "first_line": "27 missing files, 6615494 bytes to copy"
+      },
+      {
+        "action": "wrong digest",
+        "apply": true,
+        "exit_code": 1,
+        "first_line": "weedduet: the complete file set does not match the reviewed digest. 0 copies confirmed. Recheck both trees before retrying."
+      },
+      {
+        "action": "path cap 26",
+        "apply": true,
+        "exit_code": 1,
+        "first_line": "weedduet: missing files exceed --max-paths. 0 copies confirmed. Recheck both trees before retrying."
+      },
+      {
+        "action": "byte cap one short",
+        "apply": true,
+        "exit_code": 1,
+        "first_line": "weedduet: two complete copies exceed --max-bytes. 0 copies confirmed. Recheck both trees before retrying."
+      },
+      {
+        "action": "approved",
+        "apply": true,
+        "exit_code": 0,
+        "first_line": "27 missing files, 6615494 bytes to copy",
+        "confirmed_copies": 27,
+        "copied_bytes": 6615494
+      },
+      {
+        "action": "reapply with zero path limit",
+        "apply": true,
+        "exit_code": 0,
+        "first_line": "Both trees match the reviewed digest dab3f1219fb6387f737ce8c39eeb80b3f8cc0d7652dfc9bf1a5c48af02952cf1."
+      }
+    ],
+    "review_tree_sha256": "3a167c884503ea6c3c06959132f333e33ea1a4ce47e302727790e16c368d16e5",
+    "reference": {
+      "bytes": 6615510,
+      "directories": 1,
+      "files": 29,
+      "path": "/orders",
+      "schema": 1,
+      "tree_sha256": "dab3f1219fb6387f737ce8c39eeb80b3f8cc0d7652dfc9bf1a5c48af02952cf1"
+    },
+    "seeded": [
+      16,
+      15
+    ],
+    "preview_counts": {
+      "a_to_b": 14,
+      "b_to_a": 13
+    },
+    "after_refusals": [
+      16,
+      15
+    ],
+    "after_copy": [
+      29,
+      29
+    ],
+    "after_sync_restarted": [
+      29,
+      29
+    ],
+    "finished": "2026-12-15T06:42:30+00:00",
+    "verified": true
+  }
+}

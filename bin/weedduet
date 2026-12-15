@@ -64,9 +64,38 @@ def endpoint_id(url):
         u = urllib.parse.urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname or u.username is not None or u.query or u.fragment:
             raise ValueError
+        if (not u.hostname.rstrip(".") or u.port == 0 or "\\" in url or any(c.isspace() or ord(c) < 32 for c in url)
+                or any(part in (".", "..") for part in urllib.parse.unquote(u.path).split("/"))):
+            raise ValueError
         return u.scheme, u.hostname.rstrip("."), u.port or (443 if u.scheme == "https" else 80), u.path.rstrip("/")
     except ValueError:
         die("expected an HTTP(S) filer URL without credentials, query or fragment")
+
+
+def same_endpoint(a, b):
+    """Two names resolving to a common socket cannot establish two independent copies.
+
+    This catches obvious aliases. Distinct sockets can still forward to the same
+    store. Check routing independently, especially with reverse proxies.
+    """
+    def addresses(host, port):
+        result = set()
+        for _, _, _, _, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+            ip = ipaddress.ip_address(address[0].split("%")[0])
+            result.add(getattr(ip, "ipv4_mapped", None) or ip)
+        return result
+
+    _, left, port_a, _ = endpoint_id(a)
+    _, right, port_b, _ = endpoint_id(b)
+    if port_a != port_b:
+        return False
+    if left == right:
+        return True
+    try:
+        return bool(addresses(left, port_a) & addresses(right, port_b))
+    except (OSError, ValueError):
+        # Reject ambiguity before issuing even a replication marker write.
+        return True
 
 
 def urls(args, allow_same=False):
@@ -74,8 +103,8 @@ def urls(args, allow_same=False):
     b = norm_url(args.b or os.environ.get("WEEDDUET_B_URL"))
     if not a or not b:
         die("set WEEDDUET_A_URL and WEEDDUET_B_URL (filer addresses, e.g. http://node-a:8888) or pass --a/--b")
-    if endpoint_id(a) == endpoint_id(b) and not allow_same:
-        die("both URLs identify the same filer")
+    if not allow_same and same_endpoint(a, b):
+        die("cannot confirm two distinct filer addresses")
     return a, b
 
 
@@ -83,14 +112,32 @@ def qpath(path):
     return urllib.parse.quote(path, safe="/")
 
 
+class DirectFiler(urllib.request.HTTPRedirectHandler):
+    """A redirect can silently compare the same healthy endpoint twice."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def open_filer(request, timeout):
+    return urllib.request.build_opener(DirectFiler).open(request, timeout=timeout)
+
+
 def call(method, url, data=None, headers=None, timeout=30):
     """Return (status, body bytes). Network errors raise OSError."""
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with open_filer(req, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.read()
+        with e:
+            return e.code, e.read()
+
+
+def listing_object(pairs):
+    doc = dict(pairs)
+    if len(doc) != len(pairs):
+        raise ValueError("ambiguous listing")
+    return doc
 
 
 def list_dir(base, path, timeout=30, one_page=False):
@@ -105,28 +152,34 @@ def list_dir(base, path, timeout=30, one_page=False):
         if st != 200:
             raise OSError("list %s%s: HTTP %s" % (base, d, st))
         try:
-            doc = json.loads(body.decode("utf-8"))
-        except ValueError:
+            doc = json.loads(body.decode("utf-8"), object_pairs_hook=listing_object)
+        except (ValueError, RecursionError):
             raise OSError("invalid listing for %s" % d)
-        if not isinstance(doc, dict) or "Entries" not in doc:
-            raise OSError("missing directory entries for %s" % d)
-        if type(doc.get("ShouldDisplayLoadMore", False)) is not bool:
+        # The 3.85 filer returns Path="" for the root and the path without a
+        # trailing slash for directories. EmptyFolder describes this page.
+        expected_paths = ("", "/") if d == "/" else (d[:-1],)
+        if not isinstance(doc, dict) or doc.get("Path") not in expected_paths or "Entries" not in doc:
+            raise OSError("unexpected or missing directory listing for %s" % d)
+        if type(doc.get("ShouldDisplayLoadMore")) is not bool:
             raise OSError("invalid pagination flag for %s" % d)
         entries = doc["Entries"] if doc["Entries"] is not None else []
-        if not isinstance(entries, list):
+        if not isinstance(entries, list) or doc.get("EmptyFolder") is not (not entries):
             raise OSError("invalid directory entries for %s" % d)
         for entry in entries:
             p = entry.get("FullPath") if isinstance(entry, dict) else None
             child = p[len(d):] if isinstance(p, str) and p.startswith(d) else ""
-            if child in ("", ".", "..") or "/" in child or p in seen:
+            if (child in ("", ".", "..") or "/" in child or "\0" in child or p in seen
+                    or re.search(r"[\ud800-\udfff]", child)):
                 raise OSError("unexpected or repeated directory entry under %s" % d)
             seen.add(p)
+        cursor = doc.get("LastFileName")
+        if entries and cursor != entries[-1]["FullPath"].rsplit("/", 1)[-1]:
+            raise OSError("invalid listing cursor for %s" % d)
         out.extend(entries)
-        if not doc.get("ShouldDisplayLoadMore"):
+        if not doc["ShouldDisplayLoadMore"]:
             return out
         if not entries or one_page:
             raise OSError("incomplete listing for %s" % d)
-        cursor = doc.get("LastFileName") or entries[-1]["FullPath"].rsplit("/", 1)[-1]
         if not isinstance(cursor, str) or cursor == last:
             raise OSError("pagination stalled for %s" % d)
         last = cursor
@@ -241,27 +294,50 @@ def compare(a, b, root):
         ta, tb = ta or {}, tb or {}
     # Keep the entry for a file/directory conflict, for an explicitly
     # requested scope, and for empty directories created by a user.
+    system_only = ("dir", 0, "system-log-only")
     for here, there in ((ta, tb), (tb, ta)):
-        if "/topics" not in there and here.get("/topics", ())[:3] == ("dir", 0, "system-log-only"):
+        if (here.get("/topics", ())[:3] == system_only
+                and ("/topics" not in there or there["/topics"][:3] == system_only)):
             del here["/topics"]
     return ta, tb, diff_trees(ta, tb)
 
 
-def compare_wait(a, b, root, wait):
+def compare_wait(a, b, root, wait, minimum=0):
     """Compare until the trees match or `wait` seconds pass (replication may be catching up)."""
     deadline = time.monotonic() + wait
     while True:
         ta, tb, d = compare(a, b, root)
-        if not any(d) or time.monotonic() >= deadline:
+        if ((not any(d) and sum(v[0] == "file" for v in ta.values()) >= minimum)
+                or time.monotonic() >= deadline):
             return ta, tb, d
-        time.sleep(1)
+        time.sleep(min(1, max(0, deadline - time.monotonic())))
+
+
+def tree_digest(root, tree, hashes):
+    """Bind a reviewed tree to its absolute scope, names, empty directories and file bytes."""
+    digest = hashlib.sha256(b"weedduet-tree-v1\n")
+
+    def record(row):
+        digest.update(json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
+
+    record(["root", root.rstrip("/") or "/"])
+    for path, (kind, size, _, _) in sorted(tree.items()):
+        record([kind, path, size, hashes[path] if kind == "file" else ""])
+    return digest.hexdigest()
+
+
+class Unverified(Exception):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
 
 
 def read_payloads(a, b, root, ta, tb, differ, budget):
     """Read each listed file once and verify the listings again after the scan."""
     expected = sum(entry[1] for tree in (ta, tb) for entry in tree.values())
     if expected > budget:
-        die("%d bytes on both filers exceed --max-bytes %d. No file bodies read." % (expected, budget), 1)
+        raise Unverified("read_budget", "%d bytes on both filers exceed --max-bytes %d. No file bodies read."
+                         % (expected, budget))
     hashes, errors = {}, {"a": [], "b": []}
     mismatch = set(differ)
     for side, base, tree in (("a", a, ta), ("b", b, tb)):
@@ -273,34 +349,65 @@ def read_payloads(a, b, root, ta, tb, differ, budget):
             except (OSError, http.client.HTTPException):
                 errors[side].append(path)
                 continue
-            if side == "a":
+            if path not in hashes:
                 hashes[path] = digest
-            elif path in hashes and digest != hashes[path]:
+            elif digest != hashes[path]:
                 mismatch.add(path)
     after_a, after_b, _ = compare(a, b, root)
     if (ta, tb) != (after_a, after_b):
-        die("the listings changed during verification. Pause writers and retry.", 1)
-    return sorted(mismatch), errors["a"], errors["b"]
+        raise Unverified("listing_changed", "the listings changed during verification. Pause writers and retry.")
+    return sorted(mismatch), errors["a"], errors["b"], hashes
 
 
 def cmd_verify(args):
-    a, b = urls(args)
+    def refuse(reason, code, message):
+        if args.json:
+            print(json.dumps({"error": reason}))
+        elif args.summary:
+            print("UNVERIFIED: %s" % reason)
+        else:
+            print("weedduet: " + message, file=sys.stderr)
+        return code
+
+    a, b = urls(args, allow_same=True)
+    if same_endpoint(a, b):
+        return refuse("node_identity", 2, "cannot confirm two distinct filer addresses")
+    saved = None
     try:
-        ta, tb, (only_a, only_b, kind, differ) = compare_wait(a, b, args.path, args.wait)
+        ta, tb, (only_a, only_b, kind, differ) = compare_wait(a, b, args.path, args.wait, args.min_files)
+        files_a = sum(1 for v in ta.values() if v[0] == "file")
+        files_b = sum(1 for v in tb.values() if v[0] == "file")
+        if not (only_a or only_b or kind or differ) and files_a < args.min_files:
+            return refuse("below_min_files", 2, "each filer has %d files, expected at least %d"
+                          % (files_a, args.min_files))
         bad_a, bad_b = [], []
         if args.read_data:
             budget = 1 << 30 if args.max_bytes is None else args.max_bytes
-            differ, bad_a, bad_b = read_payloads(a, b, args.path, ta, tb, differ, budget)
-    except (OSError, http.client.HTTPException) as e:
-        die("cannot read a filer: %s" % e)
-    files_a = sum(1 for v in ta.values() if v[0] == "file")
-    files_b = sum(1 for v in tb.values() if v[0] == "file")
+            differ, bad_a, bad_b, hashes = read_payloads(a, b, args.path, ta, tb, differ, budget)
+            if not (only_a or only_b or kind or differ or bad_a or bad_b):
+                saved = tree_digest(args.path, ta, hashes)
+                if args.expect_sha256 and saved != args.expect_sha256:
+                    return refuse("tree_mismatch", 1, "the two trees match each other but differ from the reviewed digest")
+    except Unverified as e:
+        return refuse(e.reason, 1, str(e))
+    except (OSError, http.client.HTTPException, UnicodeError) as e:
+        return refuse("cannot_compare", 2, "cannot read a filer: %s" % e)
+
+    sets = {"only_a": only_a, "only_b": only_b, "kind_mismatch": kind, "content_differs": differ}
+    if args.read_data:
+        sets.update(unreadable_a=bad_a, unreadable_b=bad_b)
     if args.json:
-        result = {"files_a": files_a, "files_b": files_b, "only_a": only_a, "only_b": only_b,
-                  "kind_mismatch": kind, "content_differs": differ}
-        if args.read_data:
-            result.update(unreadable_a=bad_a, unreadable_b=bad_b)
+        result = {"files_a": files_a, "files_b": files_b}
+        if args.summary:
+            result["counts"] = {key: len(value) for key, value in sets.items()}
+        else:
+            result.update(sets)
+        if saved:
+            result["tree_sha256"] = saved
         print(json.dumps(result))
+    elif args.summary:
+        print("files_a=%d files_b=%d %s" %
+              (files_a, files_b, " ".join("%s=%d" % (k, len(v)) for k, v in sorted(sets.items()))))
     else:
         print("A %s: %d files   B %s: %d files" % (a, files_a, b, files_b))
         for label, items in (("only on A", only_a), ("only on B", only_b),
@@ -327,6 +434,8 @@ def cmd_verify(args):
                   % (n, len(only_a), len(only_b), len(kind), len(differ)))
         return 1
     if not args.json:
+        if saved:
+            print("tree_sha256=%s" % saved)
         print("IDENTICAL")
     return 0
 
@@ -343,7 +452,7 @@ def read_file(src, path, expected, signature, out=None, timeout=300):
             checksum = hashlib.md5()
     size = 0
     req = urllib.request.Request(src + qpath(path))
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with open_filer(req, timeout=timeout) as r:
         if r.status != 200:
             raise OSError("expected a complete response, got HTTP %d" % r.status)
         ctype = r.headers.get("Content-Type") or "application/octet-stream"
@@ -368,17 +477,26 @@ def read_file(src, path, expected, signature, out=None, timeout=300):
     return ctype, digest.hexdigest()
 
 
-def copy_file(src, dst, path, expected, signature, timeout=300):
+def copy_file(src, dst, path, expected, signature, timeout=300, missing_sha256=None):
     """No PUT until the download agrees with the listing."""
     with tempfile.TemporaryFile() as tmp:
-        ctype, _ = read_file(src, path, expected, signature, tmp, timeout)
+        ctype, digest = read_file(src, path, expected, signature, tmp, timeout)
         size = tmp.tell()
         tmp.seek(0)
+        headers = {"Content-Length": str(size), "Content-Type": ctype}
+        if missing_sha256 is not None:
+            if digest != missing_sha256:
+                raise OSError("source bytes changed after review")
+            # A second check catches a late arrival. The Filer may not honor a
+            # conditional PUT, so the operator must still fence all other writers.
+            if call("HEAD", dst + qpath(path), timeout=timeout)[0] != 404:
+                raise OSError("cannot confirm the target is still absent")
+            headers["If-None-Match"] = "*"
         u = urllib.parse.urlsplit(dst)
         cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         conn = cls(u.netloc, timeout=timeout)
         try:
-            conn.request("PUT", u.path.rstrip("/") + qpath(path), body=tmp, headers={"Content-Length": str(size), "Content-Type": ctype})
+            conn.request("PUT", u.path.rstrip("/") + qpath(path), body=tmp, headers=headers)
             st = conn.getresponse()
             st.read()
             if st.status not in (200, 201, 204):
@@ -391,6 +509,58 @@ def make_dir(dst, path):
     st, _ = call("POST", dst + qpath(path) + "/", data=b"")
     if st not in (200, 201, 204):
         raise OSError("mkdir %s%s: HTTP %s" % (dst, path, st))
+
+
+def missing_plan(a, b, args):
+    """Accept a unique set of files only when their bytes reconstruct a trusted tree."""
+    ta, tb, (only_a, only_b, kinds, differ) = compare(a, b, args.path)
+    union = dict(ta)
+    union.update(tb)
+    missing = sorted(only_a + only_b)
+    if kinds or differ or any(union[path][0] != "file" for path in missing):
+        raise Unverified("conflict", "conflict or missing directory. Restore matching directories first.")
+    if len(missing) > args.max_paths:
+        raise Unverified("limit", "missing files exceed --max-paths")
+    # Bound the final two complete copies as well as the first scan.
+    if 2 * sum(v[1] for v in union.values()) > args.max_bytes:
+        raise Unverified("limit", "two complete copies exceed --max-bytes")
+    mismatch, bad_a, bad_b, hashes = read_payloads(a, b, args.path, ta, tb, [], args.max_bytes)
+    if mismatch or bad_a or bad_b:
+        raise Unverified("conflict", "conflict or unreadable payload")
+    if tree_digest(args.path, union, hashes) != args.expect_sha256:
+        raise Unverified("digest", "the complete file set does not match the reviewed digest")
+    return [(p, p in ta, union[p][1], union[p][2], hashes[p]) for p in missing]
+
+
+def cmd_restore_missing(args):
+    """A read-only preview by default. Requires frozen writers for the entire operation."""
+    a, b = urls(args)
+    done = 0
+    try:
+        plan = missing_plan(a, b, args)
+        if not plan:
+            print("Both trees match the reviewed digest %s." % args.expect_sha256)
+            return 0
+        print("%d missing files, %d bytes to copy" % (len(plan), sum(row[2] for row in plan)))
+        if not args.apply:
+            for path, on_a, _, _, _ in plan:
+                print("%s  %s" % ("A -> B" if on_a else "B -> A", json.dumps(path)))
+            print("Preview only. Freeze all writers before using --apply.")
+            return 1
+        for path, on_a, size, signature, sha in plan:
+            src, dst = (a, b) if on_a else (b, a)
+            copy_file(src, dst, path, size, signature, missing_sha256=sha)
+            if read_file(dst, path, size, "")[1] != sha:
+                raise OSError("destination bytes differ after the copy")
+            done += 1
+        if missing_plan(a, b, args):
+            raise OSError("some paths are still missing after the copy")
+    except (Unverified, OSError, http.client.HTTPException, UnicodeError) as exc:
+        print("weedduet: %s. %d copies confirmed. Recheck both trees before retrying." % (exc, done),
+              file=sys.stderr)
+        return 1
+    print("%d copies confirmed. Both trees match the reviewed digest %s." % (done, args.expect_sha256))
+    return 0
 
 
 def cmd_repair(args):
@@ -566,7 +736,7 @@ def heartbeat_times(base, timeout):
 
 def cmd_check(args):
     a, b = urls(args, allow_same=True)
-    if endpoint_id(a) == endpoint_id(b):
+    if same_endpoint(a, b):
         return check_result(args, {"a": False, "b": False}, ["node_identity"])
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         reads = [pool.submit(heartbeat_times, u, args.timeout) for u in (a, b)]
@@ -1332,11 +1502,25 @@ def main():
     pair(p)
     p.add_argument("--path", default="/")
     p.add_argument("--wait", type=float, default=0, help="keep comparing for up to this many seconds")
-    p.add_argument("--limit", type=int, default=20, help="paths to print per kind of difference")
+    p.add_argument("--limit", type=check_limit, default=20, help="paths to print per kind of difference")
+    p.add_argument("--summary", action="store_true", help="counts without endpoints or paths, including in JSON")
+    p.add_argument("--min-files", type=check_limit, default=0, metavar="N", help="minimum file count in each tree")
+    p.add_argument("--expect-sha256", metavar="HEX", help="require a reviewed tree digest with --read-data")
     p.add_argument("--json", action="store_true")
     p.add_argument("--read-data", action="store_true", help="read and hash every file on both filers")
     p.add_argument("--max-bytes", type=check_limit, help="total listed bytes for --read-data (default 1 GiB)")
     p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("restore-missing", allow_abbrev=False,
+                       help="preview absent files against a trusted complete tree digest")
+    pair(p)
+    p.add_argument("--path", required=True, help="reviewed directory, present on both filers")
+    p.add_argument("--expect-sha256", required=True, metavar="HEX", help="independently saved tree digest")
+    p.add_argument("--max-paths", type=check_limit, default=100, help="limit files to restore (default 100)")
+    p.add_argument("--max-bytes", type=check_limit, default=1 << 30,
+                   help="limit the size of both complete copies together (default 1 GiB)")
+    p.add_argument("--apply", action="store_true", help="copy the missing files with all other writers frozen")
+    p.set_defaults(fn=cmd_restore_missing)
 
     p = sub.add_parser("repair", help="copy what is missing or older so both trees match; deletes nothing")
     pair(p)
@@ -1395,9 +1579,15 @@ def main():
             ap.error("use --s3-config and --s3-access to enable S3")
         if args.tick_seconds < 1 or args.volume_max < 0 or args.volume_size_limit_mb < 1:
             ap.error("--tick-seconds and --volume-size-limit-mb must be positive and --volume-max nonnegative")
-    if args.cmd == "verify" and args.max_bytes is not None and not args.read_data:
-        ap.error("--max-bytes requires --read-data for verify")
-    if args.cmd in ("verify", "repair"):
+    if args.cmd == "verify":
+        if args.max_bytes is not None and not args.read_data:
+            ap.error("--max-bytes requires --read-data for verify")
+        if args.expect_sha256 is not None and (not args.read_data
+                                               or not re.fullmatch("[a-f0-9]{64}", args.expect_sha256)):
+            ap.error("--expect-sha256 requires --read-data and 64 lowercase hex digits")
+    if args.cmd == "restore-missing" and not re.fullmatch("[a-f0-9]{64}", args.expect_sha256):
+        ap.error("--expect-sha256 must contain 64 lowercase hex digits")
+    if args.cmd in ("verify", "repair", "restore-missing"):
         for field in ("wait", "settle"):
             value = getattr(args, field, 0)
             if not math.isfinite(value) or value < 0:
@@ -1412,8 +1602,9 @@ def main():
     if not args.cmd:
         ap.print_help()
         return 2
-    if args.cmd in ("up", "down", "quadlet", "repair") and not getattr(args, "dry_run", False):
-        if args.cmd == "repair":
+    mutating = args.apply if args.cmd == "restore-missing" else not getattr(args, "dry_run", False)
+    if args.cmd in ("up", "down", "quadlet", "repair", "restore-missing") and mutating:
+        if args.cmd in ("repair", "restore-missing"):
             key = repr(sorted(endpoint_id(u) for u in urls(args)))
         else:
             key = args.name

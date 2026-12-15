@@ -114,3 +114,110 @@ and the extra byte used to detect oversized responses are outside it.
 A live repair checks the planned byte and path totals before data copies.
 It can run replication probes and successful earlier copies can remain if a
 later source fails. Inspect a fresh preview before retrying.
+
+## Compare against a reviewed record
+
+If both servers lose the same file, comparing them can still succeed.
+While clients are stopped, verify the manifest against independent
+application receipts. Pick a meaningful minimum for your collection
+(100 is only an example). The minimum counts files, including empty
+files. Directories do not count.
+
+```sh
+bin/weedduet verify --path /documents --min-files 100 --read-data --summary --json
+```
+
+Keep the `tree_sha256` from a successful, reviewed run in a protected
+record outside both servers with the directory, expected count and
+recovery point. Retain an independent copy of the files. For a restore
+of that exact point, set `REVIEWED_SHA256` from that record. Never use a
+digest calculated from the suspect restore as its own reference.
+
+```sh
+bin/weedduet verify --path /documents --min-files 100 --read-data \
+  --summary --json --expect-sha256 "${REVIEWED_SHA256:?}"
+```
+
+The 64 lowercase hex digits bind the directory, paths, empty directories,
+file lengths and file bytes after [local exclusions](design.md#verify).
+A legitimate change requires a new review. Permissions, bucket policies,
+retention, timestamps and historical versions require separate checks.
+A digest cannot restore bytes or prove that a record is the latest one.
+`--summary` reports counts instead of names, including with `--json`.
+A digest can still identify a known data set. Keep reports private.
+
+On exit 1, look for conflicting, unreadable or changing files, the read
+budget or `tree_mismatch`. Exit 2 includes `below_min_files` on a matching
+short tree, unavailable listings, an ambiguous endpoint or invalid input.
+Stop on either. A timeout on `--wait` limits polling for listing equality
+and minimum count. The full read and network operations take additional time.
+
+Use direct routes to separate Filers, without HTTP redirects. If two
+names use the same port, overlapping DNS answers or failed resolution
+prevent verification. Different ports or proxy addresses can still reach
+the same store. Confirm both backends, bypass proxies and check inventory
+independently before relying on the result.
+
+[See the same overwrite on both sides](../test/results/verify-scope.md).
+
+## Restore only missing files
+
+Use `restore-missing` when you can independently identify **the entire
+intended tree** at one recovery point. Both sites must contain the same
+directories. Each expected file must survive somewhere. Pause application
+writes and deletes and stop any other writers, including synchronization
+jobs that might change this directory. Preserve both originals. A missing
+file may be an intentional deletion.
+
+Get `REVIEWED_SHA256` from the reviewed record above. Alternatively, for
+an immutable, trusted local source of truth, compute it without contacting
+either site. This example reads up to 512 MiB of local files.
+
+```sh
+python3 examples/review_tree.py /mnt/approved/documents \
+  --path /documents --min-files 100 --max-bytes 536870912
+```
+
+The [offline reader](../examples/review_tree.py) checks regular files,
+directories and a second metadata pass. It rejects links to other paths
+(symbolic links), special files and weedduet's internal paths. Use a
+trusted parent directory and a frozen POSIX snapshot. Verify the identity
+and age of this backup against current application receipts. Using a
+reference from before an authorized deletion can resurrect that file.
+
+Preview with the approved digest. Read the listed directions and names
+locally. Exit 1 may mean work is pending **or** validation failed. Check
+the output. Never turn exit 1 into an automatic retry with `--apply`.
+
+```sh
+bin/weedduet restore-missing --path /documents \
+  --expect-sha256 "$REVIEWED_SHA256" --max-paths 30
+```
+
+The preview reads the contents and checks the combined tree against the
+digest. It stops on conflicting contents, an unreadable file, a missing
+directory, a different set of files or a changing listing. The default
+limits allow 100 missing files and 1 GiB for two complete copies together.
+The byte limit describes stored data. Network traffic can be larger because
+files are rechecked. After a human approves the recovery and confirms
+that other writers are stopped, repeat the same command with `--apply`.
+
+```sh
+bin/weedduet restore-missing --path /documents \
+  --expect-sha256 "$REVIEWED_SHA256" --max-paths 30 --apply
+bin/weedduet verify --path /documents --read-data --min-files 100 \
+  --expect-sha256 "$REVIEWED_SHA256" --summary
+```
+
+The tool checks staged bytes and requires HTTP 404 at the destination
+before each PUT. It sends `If-None-Match: *`. Do **not** rely on atomic
+create-only behavior from the [Filer API](https://github.com/seaweedfs/seaweedfs/wiki/Filer-Server-API).
+A writer could still race the check. It reads back each restored file,
+then rechecks both full trees. Exit 0 means both matched at the check.
+If a step fails, earlier copies may remain or the outcome of the last
+write may be unknown. Keep the freeze, inspect both sides and preview
+again. Restart synchronization under observation, verify again and only
+then return traffic. File permissions, versions, bucket policies, object
+metadata and deletion history are outside the digest.
+
+See [the 27-file recovery test](../test/results/restore-missing.md).

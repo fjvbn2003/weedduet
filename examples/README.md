@@ -1,5 +1,10 @@
 # Examples
 
+[review_tree.py](review_tree.py) computes a reference from a trusted
+local snapshot without contacting the two servers. Follow the
+[operator procedure](../docs/operations.md#restore-only-missing-files)
+before reviewing any missing-file copy. [한국어](../docs/operations.ko.md#누락된-파일만-복구).
+
 The addresses below are documentation addresses (192.0.2.0/24, RFC 5737).
 Replace them with the addresses your two servers use on the link between them.
 

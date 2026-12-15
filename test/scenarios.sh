@@ -1,8 +1,18 @@
 #!/bin/bash
 # Failure scenarios for weedduet. Every number printed here was measured by this run.
-# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t10)
+# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t11)
 set -u
 cd "$(dirname "$0")/.." || exit 2
+# Check the whole selection before creating a sandbox or contacting the runtime.
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t11 t10)
+[ "$#" -gt 0 ] || set -- "${scenarios[@]}"
+for requested in "$@"; do
+  found=0
+  for available in "${scenarios[@]}"; do
+    if [ "$requested" = "$available" ]; then found=1; break; fi
+  done
+  [ "$found" = 1 ] || { echo "unknown scenario: $requested" >&2; exit 2; }
+done
 . test/lib.sh
 TMP=$WORK
 
@@ -35,16 +45,65 @@ sys.exit(0 if r["healthy"] and all(r["nodes"].values()) and not r["reasons"]
   $W check --a "$A" --b "$A" >/dev/null 2>&1; [ $? = 1 ] && ok "rejects the same filer twice" || bad "duplicate endpoints"
   check "verify says IDENTICAL" $W verify --wait 30
   check "read both copies of the moved and multi-chunk files" $W verify --path /t01 --read-data --max-bytes 50000000
+  $W verify --path /t01 --b "http://localhost:$PA" --json >/dev/null 2>&1; probe_rc=$?
+  [ "$probe_rc" = 2 ] && ok "a loopback alias is the same socket" || bad "alias accepted (rc=$probe_rc)"
+  $W check --b "http://localhost:$PA" --json >/dev/null 2>&1; probe_rc=$?
+  [ "$probe_rc" = 1 ] && ok "read-only check detects the alias" || bad "check alias (rc=$probe_rc)"
+  local saved
+  [ "$(put "$A" /orders/receipt first)" = 201 ] && wait_eq "$B" /orders/receipt first >/dev/null ||
+    { bad "create the order"; return; }
+  report=$($W verify --read-data --path /orders --min-files 1 --json --summary) ||
+    { bad "issue tree digest"; return; }
+  saved=$(echo "$report" | python3 -c '
+import json, re, sys
+s = sys.stdin.read()
+r = json.loads(s)
+if ("/orders" in s or r["files_a"] != 1 or r["files_b"] != 1 or any(r["counts"].values())
+        or not re.fullmatch("[a-f0-9]{64}", r["tree_sha256"])):
+    sys.exit(1)
+print(r["tree_sha256"])') || { bad "summary and tree digest"; return; }
+  check "a reviewed digest matches the same directory" $W verify --read-data --path /orders/ --expect-sha256 "$saved"
+  put "$A" /orders/receipt other >/dev/null
+  wait_eq "$B" /orders/receipt other >/dev/null || { bad "replicate a same-size change"; return; }
+  check "both copies now agree with each other" $W verify --read-data --path /orders
+  report=$($W verify --read-data --path /orders --json --expect-sha256 "$saved"); probe_rc=$?
+  if [ "$probe_rc" = 1 ] && echo "$report" | python3 -c '
+import json, sys
+sys.exit(json.load(sys.stdin) != {"error": "tree_mismatch"})'; then
+    ok "a matching overwrite of both copies fails against the saved digest"
+  else bad "saved digest mismatch (rc=$probe_rc): $report"; fi
+  $W verify --path /orders --min-files 2 >/dev/null 2>&1; probe_rc=$?
+  [ "$probe_rc" = 2 ] && ok "a matching subset below minimum is incomplete" || bad "minimum (rc=$probe_rc)"
+}
+
+# Require the expected bytes from the client fixture, not just two equal trees.
+# A failure in one directory must not be reported as a later scenario's failure.
+verify_fixture() {
+  local name=$1 count=$2 seconds=$3 digest output start
+  digest=$(python3 test/file_receipts.py "$name") || return 1
+  start=$(ms)
+  if output=$($W verify --path "/$name" --min-files "$count" --read-data --summary \
+      --wait "$seconds" --expect-sha256 "$digest" 2>&1); then
+    ok "$name both copies match $count independent client receipts ($(( $(ms) - start )) ms including full reads)"
+  else
+    bad "$name did not match the client record: $output"
+    $W verify --path "/$name" --limit 10 || return 1
+    return 1
+  fi
 }
 
 t02() { echo "== t02 partition, different files on each side"
-  partition
-  local i; for i in $(seq 50); do put $A /t02/a-$i.txt "a$i" >/dev/null; put $B /t02/b-$i.txt "b$i" >/dev/null; done
+  partition || return 1
+  local i
+  for i in $(seq 50); do
+    [ "$(put "$A" /t02/a-"$i".txt "a$i")" = 201 ] && [ "$(put "$B" /t02/b-"$i".txt "b$i")" = 201 ] ||
+      { bad "paired write $i failed"; heal; return 1; }
+  done
   [ "$(get $A /t02/a-50.txt)" = a50 ] && [ "$(get $B /t02/b-50.txt)" = b50 ] && ok "both sides accepted 50 writes while cut off" || bad "writes during partition"
   $W status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED during the partition" || bad "status during partition"
   $W verify >/dev/null 2>&1; [ $? = 1 ] && ok "verify reports the differences during the partition" || bad "verify during partition"
-  heal; local t0; t0=$(ms)
-  if $W verify --wait 120 >/dev/null 2>&1; then ok "identical $(( $(ms) - t0 )) ms after the link came back (100 files to exchange)"; else bad "did not converge: $($W verify | tail -1)"; fi
+  heal || return 1
+  verify_fixture t02 100 120
 }
 
 restore_unreadable_fixture() {
@@ -135,19 +194,25 @@ r = json.load(sys.stdin)
 sys.exit(0 if not r["healthy"] and "b_unavailable" in r["reasons"] else 1)'; then
     ok "check reports b_unavailable"
   else bad "expected b_unavailable: $degraded (rc=$check_rc)"; fi
-  $CT start ${RIG}-b >/dev/null; $CT start ${RIG}-b-sync >/dev/null; t0=$(ms); wait_http $B
-  if $W verify --wait 180 >/dev/null 2>&1; then ok "B caught up and is identical $(( $(ms) - t0 )) ms after it started"; else bad "B did not catch up: $($W verify | tail -1)"; fi
+  $CT start ${RIG}-b >/dev/null; $CT start ${RIG}-b-sync >/dev/null; wait_http $B || return 1
+  verify_fixture t04 180 180
 }
 
 t05() { echo "== t05 the sync process dies in the middle of a burst"
   local i
   ( for i in $(seq 300); do put $A /t05/f-$i.txt "v$i" >/dev/null; done ) &
   sleep 1; $CT kill ${RIG}-b-sync >/dev/null; sleep 3; $CT start ${RIG}-b-sync >/dev/null; wait
-  if $W verify --wait 120 >/dev/null 2>&1; then ok "identical after the sync restarted (300 files, sync killed mid-way)"; else bad "$($W verify | tail -1)"; fi
+  verify_fixture t05 300 120
 }
 
 t06() { echo "== t06 node B loses its disk and starts empty"
-  local n anon; n=$($W verify --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["files_a"])')
+  # Do not destroy the only copy of a path left on the synthetic site B.
+  local n anon before
+  before=$($W verify --read-data --summary --json --wait 30) ||
+    { bad "refusing disk-loss simulation before both sites match: $before"; return 1; }
+  n=$(echo "$before" | python3 -c 'import json,sys; print(json.load(sys.stdin)["files_a"])') || return 1
+  local saved
+  saved=$(echo "$before" | python3 -c 'import json,sys;print(json.load(sys.stdin)["tree_sha256"])') || return 1
   # the real `weedduet down`: both containers go, the sync container's anonymous volume goes, the data stays
   anon=$($CT inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' ${RIG}-b-sync)
   $W down --name ${RIG}-b --data ${RIG}-b-data >/dev/null
@@ -157,7 +222,7 @@ t06() { echo "== t06 node B loses its disk and starts empty"
   else bad "down: containers $($CT ps -a --format '{{.Names}}' | grep -c "^${RIG}-b") left, anonymous volume '$anon', data volume $($CT volume inspect ${RIG}-b-data >/dev/null 2>&1 && echo kept || echo gone)"; fi
   $CT volume rm ${RIG}-b-data >/dev/null
   node_up b; local t0; t0=$(ms); wait_http $B
-  if $W verify --wait 300 >/dev/null 2>&1; then ok "empty B refilled with $n files and is identical $(( $(ms) - t0 )) ms after it started"; else bad "refill: $($W verify | tail -1)"; fi
+  if $W verify --wait 300 --min-files "$n" --read-data --expect-sha256 "$saved" >/dev/null 2>&1; then ok "empty B refilled with $n files and is identical $(( $(ms) - t0 )) ms after it started"; else bad "refill: $($W verify | tail -1)"; fi
   put $B /t06/after.txt from-new-b >/dev/null
   local t; t=$(wait_eq $A /t06/after.txt from-new-b 60) && ok "a write on the rebuilt B reaches A, ${t} ms" || bad "rebuilt B -> A"
 }
@@ -166,15 +231,16 @@ t07() { echo "== t07 2000 small files"
   local t0; t0=$(ms)
   seq 2000 | xargs -P 8 -I{} sh -c "printf 'n{}' | curl -s -o /dev/null -F 'file=@-;filename=x' $A/t07/f-{}.txt"
   local t1; t1=$(ms)
-  if $W verify --wait 300 >/dev/null 2>&1; then ok "2000 files written in $(( t1 - t0 )) ms, identical on B $(( $(ms) - t1 )) ms after the last write"; else bad "$($W verify | tail -1)"; fi
+  echo "  2000 files submitted in $(( t1 - t0 )) ms"
+  verify_fixture t07 2000 300
 }
 
 t08() { echo "== t08 node B run by systemd (Podman Quadlet)"
-  [ "$CT" = podman ] || { echo "  skipped: Quadlet is a Podman feature"; return 0; }
+  [ "$CT" = podman ] || { skip_scenario "Quadlet is a Podman feature"; return 0; }
   # the generated units are started by systemd on this host; on macOS podman runs inside a VM and there is no systemd
-  [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { echo "  skipped: needs systemd on this host ($(uname -s) here)"; return 0; }
+  [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null 2>&1 || { skip_scenario "needs systemd on this host ($(uname -s) here)"; return 0; }
   systemctl --user show-environment >/dev/null 2>&1 ||
-    { echo "  skipped: no systemd user session"; return 0; }
+    { skip_scenario "no systemd user session"; return 0; }
   local t
   ct_rm 30 ${RIG}-b-sync ${RIG}-b >/dev/null
   # shellcheck disable=SC2046
@@ -214,6 +280,52 @@ rotate_test_gateway() {
     wait_sync
 }
 
+# A deterministic gap with exactly 27 files missing. This models an
+# observed outcome. It does not assume any particular cause in filer.sync.
+t11() { echo "== t11 restore a measured gap using an independent client record"
+  local i h rc out
+  h=$(python3 test/file_receipts.py t11) || return 1
+  partition || return 1
+  for i in $(seq 50); do
+    [ "$(put "$A" /t11/a-"$i".txt "a$i")" = 201 ] &&
+      [ "$(put "$B" /t11/a-"$i".txt "a$i")" = 201 ] &&
+      [ "$(put "$B" /t11/b-"$i".txt "b$i")" = 201 ] ||
+      { bad "seed fixture $i"; heal; return 1; }
+    if [ "$i" -le 23 ]; then
+      [ "$(put "$A" /t11/b-"$i".txt "b$i")" = 201 ] ||
+        { bad "seed first 23"; heal; return 1; }
+    fi
+  done
+  # Stop all external writes. No client traffic or role changes during recovery.
+  out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 27); rc=$?
+  if [ "$rc" = 1 ] && [[ "$out" = "27 missing files,"* ]]; then
+    ok "preview identified all 27 missing files"
+  else bad "preview returned $rc, $out"; fi
+  out=$($W restore-missing --path /t11 --expect-sha256 "$(python3 test/file_receipts.py t02)" --apply 2>&1); rc=$?
+  if [ "$rc" = 1 ] && [[ "$out" = *"reviewed digest"* ]]; then
+    ok "the same names and bytes approved for a different directory cannot authorize a copy"
+  else bad "wrong scope returned $rc, $out"; fi
+  out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 26 --apply 2>&1); rc=$?
+  if [ "$rc" = 1 ] && [[ "$out" = *"exceed --max-paths"* ]]; then
+    ok "limit 26 blocked all 27 copies"
+  else bad "path cap returned $rc, $out"; fi
+  out=$($W verify --path /t11 --summary --read-data); rc=$?
+  if [ "$rc" = 1 ] && [[ "$out" = *"files_a=73 files_b=100"* && "$out" = *"only_a=0 only_b=27"* ]]; then
+    ok "A still had 73 files and B had 100 after the refusals"
+  else bad "gap changed before approval: $out"; fi
+  out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 27 --apply); rc=$?
+  if [ "$rc" = 0 ] && [[ "$out" = *"27 copies confirmed."* ]]; then
+    ok "operator approved the digest and 27 files were restored"
+  else bad "apply returned $rc, $out"; fi
+  heal && wait_sync || { bad "replication after the restore"; return 1; }
+  check "two full reads after reconnect match 100 client receipts" \
+    $W verify --path /t11 --summary --read-data --min-files 100 --expect-sha256 "$h" --wait 45
+  out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 0 --apply); rc=$?
+  if [ "$rc" = 0 ] && [[ "$out" = "Both trees match"* ]]; then
+    ok "a second apply copied nothing"
+  else bad "second apply returned $rc, $out"; fi
+}
+
 t10() { echo "== t10 S3 credentials and one bucket writer"
   local s3a=${WEEDDUET_TEST_S3_A:-18333} s3b=${WEEDDUET_TEST_S3_B:-28333}
   rig_down
@@ -228,6 +340,8 @@ t10() { echo "== t10 S3 credentials and one bucket writer"
   python3 test/s3_client.py before "$WORK" "$s3a" "$s3b" || { bad "S3 before cut"; return 1; }
   ok "separate keys, denied anonymous and off-scope requests, one writer and a matching binary object"
   partition || { bad "partition"; return 1; }
+  curl -fsS -m 5 -o /dev/null "$B/buckets/orders/one" ||
+    { bad "lost the client route to B's Filer during the cut"; return 1; }
   if python3 test/s3_client.py cut "$WORK" "$s3a" "$s3b"; then
     ok "isolated B still reads the old object but cannot write or delete"
   else bad "S3 during cut"; fi
@@ -251,8 +365,8 @@ echo "weedduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
 # what exactly was tested: tool, runtime, host, image id and digest, the SeaweedFS inside the image
 $W version | sed 's/^/  /'
 rig_up || { echo "rig failed"; exit 2; }
-[ $# -gt 0 ] || set -- t01 t02 t03 t04 t05 t06 t07 t08 t09 t10
-for t in "$@"; do "$t"; done
+for t in "$@"; do run_scenario "$t"; done
 echo "== result: $PASS ok, $FAIL failed, $SECONDS s"
 [ "${KEEP:-0}" = 1 ] || rig_down
-[ $FAIL = 0 ]
+[ "$FAIL" = 0 ] || exit 1
+[ "$PASS" -gt 0 ] || { echo "no checks ran (all selected scenarios skipped)" >&2; exit 77; }

@@ -16,7 +16,7 @@ weedduet is one Python file (standard library only) that
 - starts the two containers per node, or writes Podman Quadlet units for them
   (`up`, `quadlet`, `down`),
 - tells you whether a write on one node really arrives on the other (`status`),
-- compares the two file trees by name, size and checksum (`verify`),
+- compares both trees and can [detect the same overwrite on both sides](test/results/verify-scope.md) using a previously saved digest,
 - repairs the differences a partition can leave behind, without deleting
   anything (`repair`),
 - prints exactly which versions are in use (`version`),
@@ -79,6 +79,15 @@ both test hosts; the third was seen on one of them.
    known. weedduet writes a small heartbeat file on each node every 5 seconds
    so that a next change always comes. Leave it on.
 
+[Four files on each side, five paths to inspect](test/results/conflict-repair.md)
+shows what `filer.sync` left behind, what a repair copied and which paths
+needed an operator. To detect the same bad change on both sites, compare
+the [tree digest](test/results/verify-scope.md) with a trusted earlier one.
+
+If a site is missing files, use [restore-missing](docs/operations.md#restore-only-missing-files)
+to check both trees against an independently approved digest. The preview
+writes nothing. A conflict blocks the entire plan. [See the recovery test](test/results/restore-missing.md).
+
 ## Tested with
 
 Status: experimental (0.1.0). Every run below is `test/scenarios.sh` with both
@@ -118,17 +127,17 @@ Released under the [MIT No Attribution](LICENSE) license.
 
 ## Why not one SeaweedFS cluster across the two servers?
 
-Because it stops accepting writes when either server is lost.
+[The same upload with B stopped](test/results/conflict-repair.md#can-a-still-take-a-file-when-b-stops)
+had different outcomes. A single SeaweedFS cluster with one master on A
+and volume placement `001` could still read the existing file. It refused
+the new upload when the second copy could not be placed. With two
+independent sites, A accepted it and B received it after restart.
+Run `make compare` to reproduce both cases.
 
-- SeaweedFS masters elect a leader with Raft. `weed master` refuses an even
-  number of peers (`Only odd number of masters are supported`), and with one
-  master the server that runs it is a single point of failure.
-- With replication `010` or `001`, a write succeeds only if every copy is
-  written. With one of two volume servers gone, writes fail.
-
-Two independent clusters have neither problem. The price is everything under
-"What you can lose": no quorum means conflicting writes are settled after the
-fact.
+If you need two copies before accepting an upload, the native policy
+may be preferable. Plan separately for the single master's availability.
+The independent sites can accept disconnected writes. Until sync catches
+up a file can have only one copy. Conflicting edits need review.
 
 ## Quick start
 
@@ -243,7 +252,8 @@ To try a partition on a disposable pair, run
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
 | `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
-| `verify [--wait N] [--path /dir] [--read-data] [--max-bytes N]` | Compares both trees: names, kinds, sizes, MD5. Exit 0 identical, 1 different. |
+| `verify [--wait N] [--path /dir] [--min-files N] [--read-data] [--max-bytes N] [--expect-sha256 HEX] [--summary]` | Compare listings or [read both copies and check a reviewed digest](docs/operations.md#compare-against-a-reviewed-record). Exit 0 for a match. Stop on any other result. |
+| `restore-missing --path /dir --expect-sha256 HEX [--apply]` | Preview missing files against a trusted digest. Explicit apply requires all other writers to be stopped. |
 | `repair [--dry-run] [--max-paths N] [--max-bytes N]` | Copies what is missing or older so both trees match. See below. |
 | `version` | Prints the versions of weedduet, Python, the host, the runtime, the image (id, digest, platform) and the SeaweedFS inside it. No host name, no address. |
 | `bundle [--out DIR]` | Saves the image, this script, `bundle.json` and `SHA256SUMS` into a directory. |

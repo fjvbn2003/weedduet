@@ -58,6 +58,11 @@ class Filer(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith(getattr(self.server, "redirect", ())):
+            self.send_response(302)
+            self.send_header("Location", self.server.destination + self.path)
+            self.end_headers()
+            return
         if getattr(self.server, "missing", False):
             self.send_error(404)
             return
@@ -80,7 +85,14 @@ class Filer(http.server.BaseHTTPRequestHandler):
                        for n, age in self.server.ages.items()]
             body = {"Entries": entries, "Path": "/.weedduet/tick", "Version": "test"}
         else:
-            body = self.server.listing
+            body = dict(self.server.listing)
+            if body.get("Path") == "/":
+                import urllib.parse
+                body["Path"] = urllib.parse.unquote(self.path.split("?")[0]).rstrip("/")
+        body.setdefault("ShouldDisplayLoadMore", False)
+        body.setdefault("EmptyFolder", not body.get("Entries"))
+        if body.get("Entries") and isinstance(body["Entries"][0], dict):
+            body.setdefault("LastFileName", body["Entries"][-1].get("FullPath", "").split("/")[-1])
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps(body).encode())
@@ -127,6 +139,117 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.cli("check").returncode, 1)
         self.b.ages = {"a": -600, "b": 1}
         self.assertEqual(self.cli("check").returncode, 1)
+
+    def test_address_alias_aborts_before_probes_or_repairs(self):
+        self.b.url = self.a.url.replace("127.0.0.1", "localhost")
+        report = self.cli("check", "--json")
+        self.assertEqual(report.returncode, 1)
+        self.assertEqual(json.loads(report.stdout)["reasons"], ["node_identity"])
+        for command in (("verify", "--json"), ("status", "--timeout", "0"),
+                        ("repair", "--force", "--settle", "0", "--wait", "0")):
+            self.assertGreater(self.cli(*command).returncode, 0)
+        self.assertEqual(self.a.reads + self.a.writes, 0)
+        for suffix in ("/.", "/other", "/..", "/%2e", "//proxy"):
+            self.b.url = self.a.url + suffix
+            self.assertNotEqual(self.cli("verify").returncode, 0)
+
+    def test_listing_and_payload_redirects_cannot_certify_an_alias(self):
+        self.raw_pair(b"A-updated", b"B-updated")
+        self.b.destination = self.a.url
+        self.b.redirect = "/?"
+        r = self.cli("verify", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["error"], "cannot_compare")
+        self.b.redirect = "/raw"
+        r = self.cli("verify", "--read-data", "--json")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(json.loads(r.stdout)["unreadable_b"], ["/raw"])
+        self.assertEqual(self.a.reads, 1)
+
+    def test_inconsistent_or_ambiguous_pages_never_claim_equality(self):
+        item = {"FullPath": "/raw", "FileSize": 0}
+        for data in ({"Entries": None, "Path": "/other"},
+                     {"Entries": None, "Path": "/", "EmptyFolder": False},
+                     {"Entries": [item], "Path": "/", "LastFileName": "other"},
+                     {"Entries": [item], "Path": "/", "EmptyFolder": True},
+                     {"Entries": [item], "Path": "/", "LastFileName": {}},
+                     {"Entries": [dict(item, FullPath="/bad\u0000name")], "Path": "/"},
+                     {"Entries": [dict(item, FullPath="/bad\udfff")], "Path": "/"}):
+            self.a.listing = self.b.listing = data
+            with self.subTest(page=data):
+                p = self.cli("verify", "--json", "--summary")
+                self.assertEqual(p.returncode, 2)
+                self.assertEqual(json.loads(p.stdout), {"error": "cannot_compare"})
+                self.assertNotIn("Traceback", p.stderr)
+
+    def test_duplicate_json_fields_and_incomplete_pagination_cannot_hide_files(self):
+        visit = tool["list_dir"]
+        for encoded in (b'{"Path":"","Entries":[],"Entries":null,"ShouldDisplayLoadMore":false,"EmptyFolder":true}',
+                        b'{"Path":"","Entries":null,"EmptyFolder":true}',
+                        b'{"Path":"","Entries":null,"ShouldDisplayLoadMore":false}'):
+            with self.subTest(doc=encoded), self.assertRaises(OSError), mock.patch.dict(
+                    visit.__globals__, call=mock.Mock(return_value=(200, encoded))):
+                visit("http://unused", "/")
+
+    def test_minimum_suppresses_unexpected_empty_success_and_summary_omits_paths(self):
+        self.assertEqual(self.cli("verify").returncode, 0)
+        r = self.cli("verify", "--json", "--min-files", "1")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["error"], "below_min_files")
+        self.a.listing["Entries"] = [{"FullPath": "/private-customer", "FileSize": 0}]
+        for options in ([], ["--json"]):
+            p = self.cli("verify", "--min-files", "2", "--summary", *options)
+            self.assertEqual(p.returncode, 1)
+            self.assertNotIn("private-customer", p.stdout + p.stderr)
+            self.assertNotIn(self.a.url, p.stdout + p.stderr)
+            if options:
+                self.assertEqual(json.loads(p.stdout)["counts"]["only_a"], 1)
+        self.a.missing = self.b.missing = True
+        p = self.cli("verify", "--path", "/private-customer", "--summary")
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn("private-customer", p.stdout + p.stderr)
+
+    def test_saved_digest_detects_matching_loss_on_both_servers(self):
+        import hashlib
+        self.raw_pair(b"A-updated", b"A-updated")
+        options = ("--read-data", "--json", "--summary", "--min-files", "1")
+        p = self.cli("verify", *options)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        saved = json.loads(p.stdout)["tree_sha256"]
+        payload = hashlib.sha256(b"A-updated").hexdigest()
+        wire = 'weedduet-tree-v1\n["root","/"]\n["file","/raw",9,"' + payload + '"]\n'
+        self.assertEqual(saved, hashlib.sha256(wire.encode("ascii")).hexdigest())
+        for side in (self.a, self.b):
+            side.listing["Entries"][0]["Mtime"] = "2030-01-01"
+        self.assertEqual(self.cli("verify", "--expect-sha256", saved, *options).returncode, 0)
+        self.raw_pair(b"B-updated", b"B-updated")
+        self.assertEqual(self.cli("verify", *options).returncode, 0)
+        r = self.cli("verify", "--expect-sha256", saved, *options)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["error"], "tree_mismatch")
+        self.assertNotIn("tree_sha256", json.loads(r.stdout))
+        self.assertEqual(self.a.writes + self.b.writes, 0)
+        self.assertEqual(self.cli("verify", "--expect-sha256", saved).returncode, 2)
+        self.assertEqual(self.cli("verify", "--expect-sha256", "x"*64, *options).returncode, 2)
+        self.assertEqual(self.cli("verify", "--limit", "-1").returncode, 2)
+
+    def test_digest_is_stable_across_listing_order_and_binds_paths_and_scope(self):
+        digest = tool["tree_digest"]
+        files = {"/dir/x": "1"*64, "/dir/y": "2"*64}
+        tree = {"/dir/x": ("file", 2, "a", ""), "/dir/y": ("file", 2, "b", "")}
+        pin = digest("/", tree, files)
+        self.assertEqual(pin, digest("/", dict(reversed(list(tree.items()))), files))
+        self.assertNotEqual(pin, digest("/dir", tree, files))
+        self.assertNotEqual(pin, digest("/", tree, dict(zip(files, reversed(list(files.values()))))))
+        self.assertNotEqual(pin, digest("/", dict(tree, **{"/empty": ("dir", 0, "", "")}), files))
+
+    def test_unreadable_partial_or_over_budget_tree_cannot_issue_a_digest(self):
+        self.raw_pair(b"A-updated", b"")
+        for options in ([], ["--max-bytes", "1"]):
+            p = self.cli("verify", "--read-data", "--json", "--summary", *options)
+            self.assertEqual(p.returncode, 1, p.stderr)
+            self.assertNotIn("/raw", p.stdout + p.stderr)
+            self.assertNotIn("tree_sha256", json.loads(p.stdout))
 
     def test_dry_run_does_not_write_markers(self):
         self.a.listing["Entries"] = [{"FullPath": "/only-here", "FileSize": 0}]

@@ -1,12 +1,12 @@
 {
   "tool": "weedduet",
   "guests": 2,
-  "source_sha256": "d84fd5fcb31e35adc749806ea5cba60e73f44f163b062d4e93ea60b7c9716c72",
+  "source_sha256": "9671fa9429bde4022a6f7c40da0cabf0eab0e176f905f1ed91a16ab1f008c839",
   "runtime": "rootless Podman 5.8.2",
   "os": "Rocky Linux 9.8",
   "selinux": "Enforcing",
   "transport": "WireGuard",
-  "started": "2026-12-14T23:06:43+00:00",
+  "started": "2026-12-15T06:37:16+00:00",
   "steps": [
     {
       "event": "configured",
@@ -54,7 +54,7 @@
       "event": "s3duet",
       "status": 0,
       "requested_page_size": 1,
-      "cli_sha256": "a2a564674c723f025fe1ddaaf2a1baccc62d657b703a6f7f3e04ebb6b8533e61"
+      "cli_sha256": "02205519ee6598e3d0b6c2b7a6c4fab4b4003eef6fd1f4c6bb8e8a022f7c21d2"
     },
     {
       "event": "restored",
@@ -125,5 +125,5 @@
       ]
     }
   ],
-  "finished": "2026-12-14T23:10:52+00:00"
+  "finished": "2026-12-15T06:41:06+00:00"
 }

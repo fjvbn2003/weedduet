@@ -91,6 +91,23 @@ larger content signature wins.
 
 ## verify
 
+Each directory must return its own `Path`, a consistent `EmptyFolder`,
+an explicit `ShouldDisplayLoadMore` and the final child's name as
+`LastFileName` on nonempty pages. The root also accepts an empty `Path`
+from [SeaweedFS 3.85](https://github.com/seaweedfs/seaweedfs/tree/3.85/weed/server).
+Duplicate JSON fields, duplicate or non-child paths, redirects and
+unexpected responses invalidate the walk. The comparison is limited to
+entries the servers actually disclose.
+
+For a successful full read, hash the ASCII line `weedduet-tree-v1`,
+then a JSON array `["root",scope]`, then, in Unicode path order, one array
+`[kind,absolute_path,byte_count,file_sha256]` per entry. Every line including
+the last ends in LF. Use Python `json.dumps` with `ensure_ascii=True` and
+`separators=(",",":")`. Normalize the root by dropping a trailing slash
+except at `/`. A `dir` record uses zero bytes and an empty hash string.
+A `file` record uses its SHA-256 in lowercase hex. The digest excludes
+modification times, access control and the local paths described below.
+
 The comparison walks the filer's paginated JSON listings. It compares
 size and content signature, using the filer's MD5, ordered chunk ETags or
 a SHA-256 digest of inline content. An empty file may have no checksum.

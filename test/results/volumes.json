@@ -1,0 +1,240 @@
+{
+  "schema": 1,
+  "image": "docker.io/chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a",
+  "sha256": {
+    "bin/weedduet": "9671fa9429bde4022a6f7c40da0cabf0eab0e176f905f1ed91a16ab1f008c839",
+    "test/lib.sh": "c99da3f9dbb1dfec7507131fb9b65834ac22bc7ce4c6eb935aca9272c5c918c4",
+    "test/sandbox.py": "4495f3f293480a214c7a63c6cf9ec1ca293d3238df9a7571f948dd72dffa0108",
+    "test/compare-volumes.sh": "f1e5607167513171b2642fb31015f6cee46e0a36e78c129227f6edb0fa9f5145",
+    "test/compare_volumes.py": "a3f091b233aa57d38f10495f3d618f31efd3e14cba71ebe23a586c0f93ea4228"
+  },
+  "nodes_per_trial": 2,
+  "automatic_promotion": false,
+  "observations": [
+    {
+      "completed_utc": "2026-12-15T05:50:32Z",
+      "runtime": "podman version 5.8.2",
+      "host": "Rocky Linux 9.8 (Blue Onyx), Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64",
+      "engine": "rocky 9.8, kernel 5.14.0-687.10.1.el9_8.0.1.x86_64, amd64, rootless true",
+      "platform": "linux/amd64",
+      "version": "3.85",
+      "file_bytes": 262144,
+      "volume_servers": 2,
+      "cluster": {
+        "placement": "001",
+        "correct_raw_copies_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 500,
+        "error": "failed to find writable volumes for replication 001",
+        "new_path_visible": false,
+        "after_restart": [
+          "base.bin",
+          "after.bin"
+        ]
+      },
+      "duet": {
+        "matching_filers_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 201,
+        "new_path_visible": true,
+        "after_restart": [
+          "base.bin",
+          "during.bin",
+          "after.bin"
+        ]
+      },
+      "checks": [
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "001 PUT 500, replication unavailable, path absent",
+        "After return, all accepted files matched on A and B",
+        "cluster comparison passed",
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "duet PUT 201, local file matched",
+        "After return, all accepted files matched on A and B",
+        "duet comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T05:53:14Z",
+      "runtime": "podman version 5.8.2",
+      "host": "Rocky Linux 9.8 (Blue Onyx), Linux 5.14.0-687.10.1.el9_8.0.1.x86_64 x86_64",
+      "engine": "rocky 9.8, kernel 5.14.0-687.10.1.el9_8.0.1.x86_64, amd64, rootless true",
+      "platform": "linux/amd64",
+      "version": "3.85",
+      "file_bytes": 262144,
+      "volume_servers": 2,
+      "cluster": {
+        "placement": "001",
+        "correct_raw_copies_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 500,
+        "error": "failed to find writable volumes for replication 001",
+        "new_path_visible": false,
+        "after_restart": [
+          "base.bin",
+          "after.bin"
+        ]
+      },
+      "duet": {
+        "matching_filers_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 201,
+        "new_path_visible": true,
+        "after_restart": [
+          "base.bin",
+          "during.bin",
+          "after.bin"
+        ]
+      },
+      "checks": [
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "001 PUT 500, replication unavailable, path absent",
+        "After return, all accepted files matched on A and B",
+        "cluster comparison passed",
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "duet PUT 201, local file matched",
+        "After return, all accepted files matched on A and B",
+        "duet comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T05:51:13Z",
+      "runtime": "Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2",
+      "host": "Ubuntu 24.04.5 LTS, Linux 6.8.0-155-generic x86_64",
+      "engine": "Ubuntu 24.04.5 LTS, kernel 6.8.0-155-generic, x86_64",
+      "platform": "linux/amd64",
+      "version": "3.85",
+      "file_bytes": 262144,
+      "volume_servers": 2,
+      "cluster": {
+        "placement": "001",
+        "correct_raw_copies_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 500,
+        "error": "failed to find writable volumes for replication 001",
+        "new_path_visible": false,
+        "after_restart": [
+          "base.bin",
+          "after.bin"
+        ]
+      },
+      "duet": {
+        "matching_filers_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 201,
+        "new_path_visible": true,
+        "after_restart": [
+          "base.bin",
+          "during.bin",
+          "after.bin"
+        ]
+      },
+      "checks": [
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "001 PUT 500, replication unavailable, path absent",
+        "After return, all accepted files matched on A and B",
+        "cluster comparison passed",
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "duet PUT 201, local file matched",
+        "After return, all accepted files matched on A and B",
+        "duet comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T06:04:43Z",
+      "runtime": "Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2",
+      "host": "Ubuntu 24.04.5 LTS, Linux 6.8.0-155-generic x86_64",
+      "engine": "Ubuntu 24.04.5 LTS, kernel 6.8.0-155-generic, x86_64",
+      "platform": "linux/amd64",
+      "version": "3.85",
+      "file_bytes": 262144,
+      "volume_servers": 2,
+      "cluster": {
+        "placement": "001",
+        "correct_raw_copies_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 500,
+        "error": "failed to find writable volumes for replication 001",
+        "new_path_visible": false,
+        "after_restart": [
+          "base.bin",
+          "after.bin"
+        ]
+      },
+      "duet": {
+        "matching_filers_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 201,
+        "new_path_visible": true,
+        "after_restart": [
+          "base.bin",
+          "during.bin",
+          "after.bin"
+        ]
+      },
+      "checks": [
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "001 PUT 500, replication unavailable, path absent",
+        "After return, all accepted files matched on A and B",
+        "cluster comparison passed",
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "duet PUT 201, local file matched",
+        "After return, all accepted files matched on A and B",
+        "duet comparison passed"
+      ]
+    },
+    {
+      "completed_utc": "2026-12-15T05:54:28Z",
+      "runtime": "Docker version 29.7.2, build a7dcaa6",
+      "host": "macOS 26.5.2, Darwin 25.5.0 arm64",
+      "engine": "Docker Desktop, kernel 7.0.12-linuxkit, aarch64",
+      "platform": "linux/arm64",
+      "version": "3.85",
+      "file_bytes": 262144,
+      "volume_servers": 2,
+      "cluster": {
+        "placement": "001",
+        "correct_raw_copies_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 500,
+        "error": "failed to find writable volumes for replication 001",
+        "new_path_visible": false,
+        "after_restart": [
+          "base.bin",
+          "after.bin"
+        ]
+      },
+      "duet": {
+        "matching_filers_before": 2,
+        "read_a_while_b_stopped": true,
+        "put": 201,
+        "new_path_visible": true,
+        "after_restart": [
+          "base.bin",
+          "during.bin",
+          "after.bin"
+        ]
+      },
+      "checks": [
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "001 PUT 500, replication unavailable, path absent",
+        "After return, all accepted files matched on A and B",
+        "cluster comparison passed",
+        "Both copies of base.bin matched",
+        "B stopped, A still reads base.bin",
+        "duet PUT 201, local file matched",
+        "After return, all accepted files matched on A and B",
+        "duet comparison passed"
+      ]
+    }
+  ]
+}

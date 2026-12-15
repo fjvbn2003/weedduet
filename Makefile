@@ -3,6 +3,7 @@
 #   make lint               syntax of the tool and the scripts; shellcheck if it is installed
 #   make test               all failure scenarios (two SeaweedFS nodes as containers on this machine)
 #   make test T="t01 t03"   only these scenarios
+#   make compare            stop B on a native 001 cluster, then on two independent sites
 #   make version            the versions a bug report needs
 #   make bundle             save the image and the tool into ./weedduet-bundle for servers without internet
 #   make clean              list retained runs, then use make clean RUN=<run-id>
@@ -13,7 +14,7 @@ SHELL := /bin/bash
 SCRIPTS := $(wildcard test/*.sh)
 RUNTIME := $(or $(WEEDDUET_RUNTIME),$(shell command -v podman >/dev/null 2>&1 && echo podman || echo docker))
 
-.PHONY: lint unit test version bundle clean
+.PHONY: lint unit test version bundle clean compare
 
 lint:
 	python3 -m py_compile bin/weedduet
@@ -28,8 +29,14 @@ lint:
 
 unit:
 	python3 test/test_operations.py
+	python3 test/test_restore_missing.py
+	python3 test/test_review_tree.py
 	python3 test/test_s3.py
 	python3 test/test_sandbox.py
+	python3 test/test_compare_volumes.py
+
+compare:
+	test/compare-volumes.sh
 
 test: unit
 	test/scenarios.sh $(T)
