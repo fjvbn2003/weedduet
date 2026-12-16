@@ -30,6 +30,7 @@ lint:
 	fi
 
 unit:
+	python3 -B test/test_replay.py
 	python3 test/test_operations.py
 	python3 test/test_restore_missing.py
 	python3 test/test_review_tree.py

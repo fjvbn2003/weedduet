@@ -1,15 +1,36 @@
 # weedduet
 
-[![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
-
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [통신 단절 실험](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md) · [두 VM 시험 결과](test/results/operations.md) · [S3 쓰기 권한과 인계](docs/s3.ko.md)
-
-[데모 열기](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko) · [백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs&lang=ko) · [12개 도구 비교](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=ko) · [기여 안내](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md#한국어)
+[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
 **두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 연결이 끊겨도 로컬에서 읽습니다.**
 [S3 쓰기 권한](docs/s3.ko.md)을 한쪽에만 주고, 장애 후 두 사본을 바이트 단위로
 비교하세요. 복구 전에 변경 경로와 전송량을 제한할 수 있습니다.
 루트리스 Podman 또는 Docker에서 실행합니다.
+
+[하트비트가 정상인데 파일 100개 중 28개가 없었던 실험](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html). 파일 본문 전송을 의도적으로 끊었습니다. 양쪽 사본을 보존하고 독립된 기록과 실제 본문을 대조한 뒤 복구를 결정하세요. [전송 중단 재현 절차](test/results/partial-transfer.md)를 확인하세요. [설치 없이 재생](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko).
+
+## B는 언제 A보다 뒤처졌나요?
+
+`main`에서 **Code → Download ZIP**을 선택하고 압축을 푼 `weedduet-main` 폴더에서 실행하세요. Git으로 받았다면 저장소 최상위 폴더를 사용하세요.
+
+[별도 시험](test/results/two-guest.json)에서 두 VM 사이의 연결을 끊고 A에 `v2`를 썼습니다. Python 3.9 이상으로 양쪽에서 파일 하나를 읽은 기록을 재생합니다. 서버 접속이나 설정 변경은 없습니다.
+
+```sh
+python3 -I -B test/replay.py --lang ko
+```
+
+예상 출력
+
+```text
+weedduet  기록 재생
+연결  A=v1  B=v1  검사 통과
+단절  A=v2  B=v1  heartbeat_stale
+재연결  A=v2  B=v2  검사 통과
+```
+
+두 서버는 관측 요청에 응답했지만 서로의 하트비트는 제때 도착하지 않았습니다. 복구 전에는 쓰기를 멈추고 신뢰할 수 있는 목록의 검증값과 실제 파일 내용을 대조하세요. 마지막 줄에서 일치를 확인한 범위는 표본 한 건입니다.
+
+## 배포 전 확인 사항
 
 weedduet 은 파이썬 파일 하나(표준 라이브러리만 사용)이고, 다음 일을 합니다.
 
@@ -146,6 +167,8 @@ A가 파일을 받았고 B가 복귀한 뒤 양쪽에서 읽을 수 있었습니
 동시에 편집한 내용은 직접 대조해야 합니다.
 
 ## 빠른 시작
+
+처음에는 실제 계정과 데이터가 없는 시험용 노드 두 대를 사용하세요. [설치와 롤백](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.ko.md)에서 검증한 클라이언트를 준비하는 방법을 확인하세요. 도구를 이전 버전으로 돌려도 파일 변경은 그대로 남습니다.
 
 두 서버에 Podman(4.9.3 및 5.8.2에서 검증) 또는 Docker(29.7.2에서 검증),
 Python 3.6 이상(3.9에서 검증), SeaweedFS 이미지가 있어야 합니다.
@@ -353,13 +376,10 @@ Podman 대 Docker 의 비교로 읽지 마십시오. 두 호스트는 거의 모
 
 ## 관련 프로젝트
 
-듀엣 시리즈는 Podman 이나 Docker 만 있는 온프레미스 서버 두 대를 위한 도구 모음이고,
-서비스마다 작은 도구가 하나씩 있습니다. 세 번째 노드, 공유 스토리지, Kubernetes 가 필요
-없으며, 자동으로 절체되는 것은 없습니다.
+서비스 노드는 두 대입니다. 자동 승격은 없습니다. 쓰기 역할을 바꿀 때는 기존 쓰기 경로가 차단됐는지 먼저 확인하세요.
 
-| 도구 | 서비스 | 두 노드의 동작 방식 |
-|:---|:---|:---|
-| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | 두 노드가 모두 쓰기를 받고, 논리 복제로 서로를 따라갑니다 |
-| [mariaduet](https://github.com/fjvbn2003/mariaduet) | MariaDB 11.8 | 두 노드가 모두 쓰기를 받고, GTID 복제로 서로를 따라갑니다 |
-| **weedduet** (이 저장소) | SeaweedFS 3.85 | 독립된 클러스터 둘을 `filer.sync` 로 잇습니다 |
-| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | primary 하나와 replica 하나를 두고, 전환·승격·재합류를 손으로 합니다 |
+[두 VM 시험 결과](test/results/operations.md) · [S3 쓰기 권한과 인계](docs/s3.ko.md)
+
+[백업 복원 실험](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs&lang=ko) · [기존 방식과 비교](https://fjvbn2003.github.io/duet-lab/compare.html?tool=weedduet&lang=ko) · [도구 안내](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=ko) · [복구 사례 12개](https://fjvbn2003.github.io/duet-lab/cases/ko/)
+
+[문제 제보와 시험 결과 공유](https://github.com/fjvbn2003/weedduet/issues/new/choose) · [브랜치 전략](BRANCHING.md#한국어) · [비공개 보안 제보](SECURITY.md)

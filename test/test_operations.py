@@ -104,6 +104,9 @@ class Filer(http.server.BaseHTTPRequestHandler):
 
 class Pair(unittest.TestCase):
     def setUp(self):
+        # Operation locks must never use the operator's own home.
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
         self.a, self.b = self.start(), self.start()
 
     def start(self):
@@ -119,6 +122,7 @@ class Pair(unittest.TestCase):
 
     def cli(self, cmd, *opts):
         return subprocess.run([sys.executable, str(CLI), cmd, "--a", self.a.url, "--b", self.b.url] + list(opts),
+                              env=dict(os.environ, HOME=self.home.name),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=4)
 
     def test_one_outdated_copy_is_degraded_while_both_answer(self):
@@ -331,6 +335,7 @@ class Pair(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("2", p.stderr)
         self.assertEqual(self.b.writes, 0)
+        self.assertEqual(len(list(Path(self.home.name, ".cache/weedduet/locks").glob("*"))), 1)
 
     def raw_pair(self, a, b):
         for server, body in ((self.a, a), (self.b, b)):
@@ -582,8 +587,14 @@ class UnitSettings(unittest.TestCase):
 
 
 class LaunchSettings(unittest.TestCase):
+    def setUp(self):
+        # Operation locks must never use the operator's own home.
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+
     def cli(self, *options):
         return subprocess.run([sys.executable, str(CLI)] + list(options), timeout=5,
+                              env=dict(os.environ, HOME=self.home.name),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
     def test_quadlet_preview_is_non_mutating_and_restart_includes_sync(self):
@@ -606,6 +617,7 @@ class LaunchSettings(unittest.TestCase):
             p = self.cli("quadlet", "--peer", "b", "--name", "one", "--out", tmp)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(keep.read_text(), "notes")
+            self.assertEqual(len(list(Path(self.home.name, ".cache/weedduet/locks").glob("*"))), 1)
             self.assertFalse(unit.is_symlink())
             self.assertEqual(unit.stat().st_mode & 0o777, 0o600)
 

@@ -1,15 +1,36 @@
 # weedduet
 
-[![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
-
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Network partition lab](https://github.com/fjvbn2003/duet-lab) · [Two-VM trial](test/results/operations.md) · [S3 access and handoff](docs/s3.md)
-
-[Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs) · [Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs) · [Compare 12 tools](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
 **Keep files readable at two sites with SeaweedFS.** Give one site
 [S3 write access](docs/s3.md). After an outage, compare file contents,
 preview conflicts and limit how much a repair can change. Run the pair
 with rootless Podman or Docker.
+
+[Healthy heartbeats, 28 of 100 files missing](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html). We interrupted file transfers in a controlled trial. Preserve both copies and compare file bodies with an independent record before approving a repair. [Reproduce the controlled interruption](test/results/partial-transfer.md). [Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs).
+
+## When did B fall behind A?
+
+On `main`, choose **Code → Download ZIP**. Open the extracted `weedduet-main` directory or the root of your clone.
+
+In a [separate trial](test/results/two-guest.json), we cut the link between two VMs and wrote `v2` to A. Use Python 3.9+ to replay both reads of the contents of one file at each step. This example never contacts a server or changes settings.
+
+```sh
+python3 -I -B test/replay.py
+```
+
+Expected output
+
+```text
+weedduet  recorded trial
+connected  A=v1  B=v1  check passed
+partitioned  A=v2  B=v1  heartbeat_stale
+reconnected  A=v2  B=v2  check passed
+```
+
+Both sites answered the observer during the interruption. The heartbeat was stale. Pause writes before repair and compare the file bodies against a trusted inventory. The last line confirms that one sample matched.
+
+## Before you deploy
 
 weedduet is one Python file (standard library only) that
 
@@ -151,6 +172,9 @@ The independent sites can accept disconnected writes. Until sync catches
 up a file can have only one copy. Conflicting edits need review.
 
 ## Quick start
+
+Use two disposable nodes with synthetic data and dedicated test credentials.
+[Install and roll back](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.md) covers the verified client bundle. Rolling the client back does not undo file changes.
 
 Both servers need Podman (tested with 4.9.3 and 5.8.2) or
 Docker (measured with 29.7.2), Python 3.6 or later (measured with 3.9), and
@@ -362,13 +386,10 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 
 ## Related
 
-The duet series: one small tool per service, for two on-prem servers that have only
-Podman or Docker. No third node, no shared storage, no Kubernetes, and nothing fails
-over by itself.
+Two service nodes. No automatic promotion. Check the old writer is isolated before changing who can write.
 
-| Tool | Service | How the two nodes work |
-|:---|:---|:---|
-| [pgduet](https://github.com/fjvbn2003/pgduet) | PostgreSQL 16 | Both nodes writable, two-way logical replication |
-| [mariaduet](https://github.com/fjvbn2003/mariaduet) | MariaDB 11.8 | Both nodes writable, two-way GTID replication |
-| **weedduet** (this repository) | SeaweedFS 3.85 | Two independent clusters joined by `filer.sync` |
-| [valkeyduet](https://github.com/fjvbn2003/valkeyduet) | Valkey 9.2 | One primary and one replica; switch, promote and rejoin by hand |
+[Two-VM trial](test/results/operations.md) · [S3 access and handoff](docs/s3.md)
+
+[Restore drill](https://fjvbn2003.github.io/duet-lab/recovery.html?engine=seaweedfs) · [Compare alternatives](https://fjvbn2003.github.io/duet-lab/compare.html?tool=weedduet&lang=en) · [Tool guide](https://fjvbn2003.github.io/duet-lab/tools.html?tool=weedduet&lang=en) · [12 recovery cases](https://fjvbn2003.github.io/duet-lab/cases/)
+
+[Report a problem or share a trial](https://github.com/fjvbn2003/weedduet/issues/new/choose) · [Branches](BRANCHING.md) · [Security](SECURITY.md)

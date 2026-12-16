@@ -3,8 +3,10 @@
 import hashlib
 import http.server
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -92,6 +94,9 @@ class RestoreMissing(unittest.TestCase):
         return server
 
     def setUp(self):
+        # Operation locks must never use the operator's own home.
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
         self.a = self.start({"a": b"left"})
         self.b = self.start({"b": b"right"})
         self.expected = digest({"a": b"left", "b": b"right"})
@@ -114,6 +119,7 @@ class RestoreMissing(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
+            env=dict(os.environ, HOME=self.home.name),
             timeout=7,
         )
 
@@ -122,9 +128,11 @@ class RestoreMissing(unittest.TestCase):
         self.assertEqual(preview.returncode, 1, preview.stderr)
         self.assertIn("2 missing", preview.stdout)
         self.assertEqual(self.a.puts + self.b.puts, [])
+        self.assertEqual(list(Path(self.home.name, ".cache/weedduet/locks").glob("*")), [])
         applied = self.run_cli("--apply", "--max-paths", "2", "--max-bytes", "18")
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertIn(self.expected, applied.stdout)
+        self.assertEqual(len(list(Path(self.home.name, ".cache/weedduet/locks").glob("*"))), 1)
         self.assertEqual(self.a.files, self.b.files)
         self.assertEqual(self.a.puts, [("b", "*")])
         self.assertEqual(self.b.puts, [("a", "*")])
