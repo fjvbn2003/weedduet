@@ -44,6 +44,10 @@ MODE_DIR = 1 << 31
 LOCAL_PREFIXES = ("/topics/.system/", "/.weedduet/")
 CANARY_DIR = "/.weedduet/canary"
 TICK_DIR = "/.weedduet/tick"
+# The sync container of `up` exits after DEAD_BEATS failed heartbeats in a row, or more when a
+# short --tick-seconds needs more to fill DEAD_SECONDS. Exiting too soon is worse than waiting:
+# Docker does not retry a sync container that exits while the server is still down.
+DEAD_BEATS, DEAD_SECONDS = 6, 30
 
 
 def die(msg, code=2):
@@ -1005,7 +1009,7 @@ def node_id(args):
     return nid
 
 
-def sync_script(args, fmt="%s"):
+def sync_script(args, fmt="%s", watch=False):
     """Shell line for the sync container: a heartbeat writer plus `weed filer.sync`.
 
     Why the heartbeat: with SeaweedFS 3.85, a sync that reconnects and asks for
@@ -1013,10 +1017,22 @@ def sync_script(args, fmt="%s"):
     (measured: 200 files waited 25 s and arrived within 1 s of one new write).
     A small file written every few seconds on each node is that next change.
     `fmt` is "%s" for a shell and "%%s" inside a systemd unit.
+
+    `watch` is for `up`. A server container that the runtime restarts gets a new
+    network namespace. This one stays in the old, dead namespace, where
+    filer.sync retries for ever and never exits. So stop PID 1 when nothing has
+    listened on the filer port for a while (DEAD_BEATS, DEAD_SECONDS). The restart
+    policy then joins the new namespace. Units need no watch: PartOf= restarts them.
     """
     tick = "/tmp/tick-" + node_id(args)
-    beat = ("while :; do date +%s > %s; weed filer.copy %s http://localhost:8888%s/ >/dev/null 2>&1; sleep %d; done"
-            % (fmt, tick, tick, TICK_DIR, args.tick_seconds))
+    start, copy, failed = "", "weed filer.copy %s http://localhost:8888%s/ >/dev/null 2>&1" % (tick, TICK_DIR), ""
+    if watch:
+        start = "n=0; "
+        # A full disk also fails the copy. The open port tells that apart.
+        copy = "if %s || nc -z 127.0.0.1 8888 >/dev/null 2>&1; then n=0; else n=$((n+1)); fi" % copy
+        beats = max(DEAD_BEATS, -(-DEAD_SECONDS // args.tick_seconds))
+        failed = "[ $n -lt %d ] || kill -TERM 1; " % beats
+    beat = "%swhile :; do date +%s > %s; %s; %ssleep %d; done" % (start, fmt, tick, copy, failed, args.tick_seconds)
     return "%s & exec weed %s" % (beat, " ".join(shlex.quote(x) for x in sync_args(args)))
 
 
@@ -1041,7 +1057,7 @@ def run_cmds(args):
         server += ["-p", p]
     server += ["-v", "%s:/data%s" % (args.data, ":Z" if args.data.startswith("/") else ""), args.image] + server_args(args)
     sync = [args.runtime, "run", "-d", "--name", name + "-sync", "--restart", "always",
-            "--network", "container:" + name, "--entrypoint", "/bin/sh", args.image, "-c", sync_script(args)]
+            "--network", "container:" + name, "--entrypoint", "/bin/sh", args.image, "-c", sync_script(args, watch=True)]
     return server, sync
 
 

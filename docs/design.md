@@ -186,6 +186,18 @@ The tool builds the same two containers for both. Three places differ:
 - `quadlet` is a Podman feature. With Docker, `up` starts the containers with
   `--restart always` and the Docker daemon brings them back after a reboot
   (the reboot itself was not part of the measured scenarios).
+- The sync container joins the server's network namespace. A restarted server
+  container gets a new one, and `weed filer.sync` retries in the dead one
+  without exiting. With `up`, the heartbeat loop therefore counts heartbeats
+  that could not be copied while nothing listened on port 8888. At six in a
+  row it stops PID 1 of the sync container and the restart policy joins the
+  new namespace. With `--tick-seconds` below 5 it takes more of them, so that
+  the wait stays about 30 s. With six heartbeats of 1 s, a 12 s stop of the
+  server left the sync container stopped. A copy that fails on a listening
+  filer, on a full disk for example, does not count. If the server container
+  is not running when the sync exits, Docker 29.7.2 leaves the sync container
+  stopped with "cannot join network namespace of a non running container".
+  Quadlet units have no such loop because `PartOf=` restarts the sync service.
 - A network with a fixed address is written `--network name:ip=ADDR` for
   Podman and `--network name=NAME,ip=ADDR` for Docker. Only the test rig
   needs this.

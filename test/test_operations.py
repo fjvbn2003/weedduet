@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import os
 import runpy
+import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -642,6 +644,83 @@ class LaunchSettings(unittest.TestCase):
             p = self.cli("up", "--peer", "b", "--dry-run", *opts)
             self.assertEqual(p.returncode, 2, opts)
             self.assertEqual(p.stdout, "")
+
+
+class SyncRecovery(unittest.TestCase):
+    """The sync container shares the server's network namespace, which dies with the server."""
+
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+
+    def script(self, *opts):
+        p = subprocess.run([sys.executable, str(CLI), "up", "--runtime", "docker", "--peer", "b", "--node-id",
+                            "offline-test", "--dry-run", *opts], timeout=5, env=dict(os.environ, HOME=self.home.name),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return shlex.split(p.stdout.splitlines()[1])[-1]
+
+    def run_loop(self, outcomes):
+        """Run the generated loop with stand-ins. Return the heartbeat numbers at which it stopped PID 1.
+
+        One letter per heartbeat: c copied, p copy failed but the filer's port is open, x nothing listens.
+        """
+        work = Path(self.home.name)
+        (work / "outcomes").write_text(outcomes)
+        (work / "beats").write_text("")
+        (work / "stops").write_text("")
+        stub = work / "stubs"
+        stub.mkdir()
+        for name, body in {
+            "weed": """[ "$1" = filer.copy ] || { while [ ! -e "$WORK/done" ]; do /bin/sleep 0.02; done; exit 0; }
+printf x >> "$WORK/beats"
+n=$(wc -c < "$WORK/beats"); state=$(cut -c $((n)) "$WORK/outcomes")
+[ -n "$state" ] || { : > "$WORK/done"; /bin/sleep 5; }
+printf %s "$state" > "$WORK/state"
+[ "$state" = c ]
+""",
+            "nc": '[ "$(cat "$WORK/state")" = p ]\n',
+            "sleep": "exit 0\n",
+        }.items():
+            (stub / name).write_text("#!/bin/sh\n" + body)
+            (stub / name).chmod(0o700)
+        # Never signal the PID 1 of the machine that runs this test.
+        script = self.script().replace("kill -TERM 1", 'wc -c < "$WORK/beats" >> "$WORK/stops"')
+        self.assertNotIn("kill", script)
+        script = script.replace("/tmp/", self.home.name + "/")
+        with subprocess.Popen(["/bin/sh", "-c", script], start_new_session=True,
+                              env={"PATH": "%s:/usr/bin:/bin" % stub, "WORK": str(work)}) as p:
+            try:
+                p.wait(timeout=20)
+            finally:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        return [int(n) for n in (work / "stops").read_text().split()]
+
+    def test_sync_exits_when_nothing_listens_on_the_local_filer_port(self):
+        self.assertEqual(self.run_loop("cc" + "x" * 6 + "c"), [8])
+
+    def test_a_short_outage_does_not_stop_the_sync(self):
+        self.assertEqual(self.run_loop("xxxxxcxxxxxc"), [])
+
+    def test_a_short_heartbeat_interval_does_not_shorten_the_wait(self):
+        for tick, beats in (("1", 30), ("4", 8), ("5", 6), ("60", 6)):
+            self.assertIn("[ $n -lt %d ] ||" % beats, self.script("--tick-seconds", tick))
+
+    def test_a_refused_copy_on_a_listening_filer_does_not_stop_the_sync(self):
+        self.assertEqual(self.run_loop("c" + "p" * 12), [])
+
+    def test_up_stops_its_own_sync_and_quadlet_leaves_it_to_systemd(self):
+        self.assertIn("kill -TERM 1", self.script())
+        # An unescaped $ would be expanded by systemd. PartOf= already restarts this unit.
+        p = subprocess.run([sys.executable, str(CLI), "quadlet", "--peer", "b", "--dry-run"], timeout=5,
+                           env=dict(os.environ, HOME=self.home.name), stdout=subprocess.PIPE,
+                           universal_newlines=True)
+        self.assertEqual(p.returncode, 0)
+        self.assertNotIn("$", p.stdout)
+        self.assertIn("exec weed filer.sync ", p.stdout)
 
 
 if __name__ == "__main__":

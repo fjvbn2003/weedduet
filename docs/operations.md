@@ -79,6 +79,29 @@ Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
 
+## When the server container restarts
+
+The sync container shares the network of the server container. If the server
+process exits and the runtime restarts that container, it gets a new network
+and the sync container is left in the old one. The sync container started by
+`up` checks its local filer at every heartbeat. After about 30 seconds of
+failures it exits and the restart policy starts it in the new network. With
+`--tick-seconds` above 5 it waits for six failures, which takes longer.
+`check` reports `heartbeat_stale` or an unavailable node in the meantime.
+
+Docker does not retry a sync container that exits while the server container
+is stopped. After a longer stop, a crash loop or a reboot, check that both
+containers are running. If the sync container is not, start it once the filer
+answers, then confirm both directions.
+
+```sh
+docker restart weedduet-sync
+bin/weedduet check
+```
+
+The same command recovers a node created by a version without this check.
+Quadlet units restart the sync service with the server.
+
 ## Comparing topics
 
 If just one filer has written its first local metadata log, the directory

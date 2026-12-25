@@ -80,6 +80,17 @@ provisions distinct keys, disconnects the reader, checks signed requests,
 freezes both writers and compares file contents before reopening writes
 on B. The tables below predate this scenario.
 
+## Server process restart
+
+`make test T=t12` sends SIGTERM to the server process on B and lets Docker
+restart the container. A file then written to A must reach B, and `check` and
+`verify` must pass, with no command run on the sync container. The scenario
+is skipped with Podman. The tables below predate it.
+
+On the arm64 Docker host (2026-12-25, Docker 29.7.2) the file arrived 14.2 s
+and 7.2 s after it was written, in two runs. With the previous sync script in
+the same scenario it had not arrived after 120 s.
+
 ## Not measured
 - SeaweedFS newer than 3.85.
 - Multipart uploads, bucket versioning, files with a TTL, `security.toml`.

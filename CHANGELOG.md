@@ -7,6 +7,16 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Resume replication when the server container started by `up` restarts. Its
+  sync container shared the old network namespace and kept retrying there, so
+  the peer's changes stopped until somebody restarted it. The sync container
+  now exits after about 30 seconds of heartbeats with no listener on the filer
+  port, or longer with `--tick-seconds` above 5. Its restart policy then joins
+  the new namespace.
+  An existing node keeps its old script. Run `down`, then `up` again with the
+  same options. Quadlet units are unchanged. [Remaining manual case](docs/operations.md#when-the-server-container-restarts).
+  Measured with Docker in the new scenario `t12`, not with Podman.
+
 - Reproduce a fresh heartbeat with missing payloads on an isolated SeaweedFS
   3.85 pair. [Preview and rehearse a 28-file recovery](test/results/partial-transfer.md).
   A failed partition check reports recent fixture warning counts without server log contents.

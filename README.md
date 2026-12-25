@@ -243,6 +243,12 @@ cd weedduet-bundle
 another CPU architecture. `bundle` does not pull: it saves the image this host
 already has. The arm64 tar was 49 MB.
 
+### Upgrading a node started by `up`
+
+The running containers keep the script they were created with. On one node
+at a time, run `down` and then `up` with the original options. The data stays.
+Check that `status` reports `HEALTHY` before you continue with the other node.
+
 ### Started by systemd (rootless Podman)
 
 After an upgrade, regenerate **both** units before reloading systemd.
@@ -377,6 +383,9 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
   files, files larger than 20 MB, rootless Docker, Podman on arm64,
   a bundle made with one runtime and loaded with
   the other.
+- **A server that stays down stops its sync container too.** With `up`,
+  replication resumes by itself after a short restart of the server. After a
+  longer stop, [start the sync container again](docs/operations.md#when-the-server-container-restarts).
 - **The filer is unauthenticated.** See [SECURITY.md](SECURITY.md) before
   exposing any port.
 - With Podman, `weed server` did not stop within 30 s of SIGTERM in these

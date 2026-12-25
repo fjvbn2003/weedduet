@@ -1,10 +1,10 @@
 #!/bin/bash
 # Failure scenarios for weedduet. Every number printed here was measured by this run.
-# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t11)
+# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t12)
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t11 t10)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t11 t12 t10)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -337,6 +337,28 @@ t11() { echo "== t11 restore a measured gap using an independent client record"
   if [ "$rc" = 0 ] && [[ "$out" = "Both trees match"* ]]; then
     ok "a second apply copied nothing"
   else bad "second apply returned $rc, $out"; fi
+}
+
+# The sync container shares the server container's network namespace. When only
+# the server process dies, the restarted server gets a new one.
+t12() { echo "== t12 node B's server process dies and the runtime restarts it"
+  [ "$CT" = docker ] || { skip_scenario "measured with Docker only. Quadlet units restart the sync through PartOf="; return 0; }
+  local before now t
+  before=$($CT inspect -f '{{.State.StartedAt}}' "$RIG-b")
+  $CT exec "$RIG-b" kill -TERM 1 || { bad "signal the server process"; return 1; }
+  for _ in $(seq 60); do
+    now=$($CT inspect -f '{{.State.StartedAt}}' "$RIG-b")
+    [ "$now" = "$before" ] || break
+    sleep 1
+  done
+  [ "$now" != "$before" ] && wait_http $B || { bad "the runtime did not restart the server"; return 1; }
+  ok "the runtime restarted the server container"
+  put $A /t12/after-restart.txt from-a >/dev/null
+  t=$(wait_eq $B /t12/after-restart.txt from-a 120) && ok "A -> B resumed without an operator, ${t} ms after the write" ||
+    { bad "A -> B stayed stopped after the server restart"; return 1; }
+  wait_sync || { bad "replication after the restart"; return 1; }
+  check "check reports HEALTHY" $W check
+  check "verify says IDENTICAL" $W verify --wait 60
 }
 
 t10() { echo "== t10 S3 credentials and one bucket writer"
