@@ -1,0 +1,121 @@
+GitHub Actions run 51884715928, ubuntu-24.04 x86_64, Docker 28.0.4, SeaweedFS 3.85, commit 7bd7f64 with more output
+in the full-disk step of test/routing.sh. Three runs of the whole script. Only that step is shown, without the log
+of the servers. Node B has a disk of 150 MB and volumes of 8 MB. "before", "full", "freed" and "+N s" (after the
+restart) show the free space (df, in KiB) and the size of every volume file in bytes. "write" is a PUT sent straight
+to B, "list" a listing. 000 means no answer.
+
+== run 1
+  -- the disk of B fills up
+  ok    /health: B is filled again, both say yes (after 8409 ms)
+  [before] tmpfs                   153600     58868     94732  38% /data
+  [before] 146040 1.dat;138128 2.dat;142736 3.dat;148048 4.dat;135176 5.dat;143136 6.dat;143208 7.dat;
+  B has 0 KiB left
+  ok    /filer of B names writes_failed, 46004 ms after the disk was full
+  [full] tmpfs                   153600    153404       196 100% /data
+  [full] 8315952 1.dat;8312176 2.dat;143736 3.dat;151952 4.dat;8304968 5.dat;149304 6.dat;151032 7.dat;
+  recorded, not checked: 60 s after there is space again /filer of B says 'no: writes_failed'
+  [freed] tmpfs                   153600    151404      2196  99% /data
+  [freed] 16462200 1.dat;8179600 1316.dat;10878896 1317.dat;8178576 1318.dat;16308560 1319.dat;10880248 1320.dat;10879640 1321.dat;10878736 1322.dat;11027944 2.dat;8306872 3.dat;11015128 4.dat;11020080 5.dat;8306872 6.dat;11014376 7.dat;
+  +9 ms: no: local_unavailable; list 000 0.000460s; write  000 0.000272s
+  [+8 s] tmpfs                   153600    151384      2216  99% /data
+  [+8 s] 16462200 1.dat;8179600 1316.dat;10878896 1317.dat;8178576 1318.dat;16308560 1319.dat;10880248 1320.dat;10879640 1321.dat;10878736 1322.dat;11027944 2.dat;8306872 3.dat;11015128 4.dat;11020080 5.dat;8306872 6.dat;11014376 7.dat;
+  +20656 ms: no: local_unavailable; list 000 0.000262s; write  000 0.000199s
+  +24681 ms: yes; list 200 0.000666s; write {"name":"f12","size":1} 201 0.001187s
+  +40751 ms: yes; list 200 0.000669s; write {"name":"f20","size":1} 201 0.000937s
+  [+50 s] tmpfs                   153600    151416      2184  99% /data
+  [+50 s] 16462232 1.dat;8233088 1316.dat;10878896 1317.dat;8230496 1318.dat;16308560 1319.dat;10880248 1320.dat;10879640 1321.dat;10878736 1322.dat;11027976 2.dat;8360360 3.dat;11015128 4.dat;11020112 5.dat;8357536 6.dat;11014376 7.dat;
+  +63408 ms: yes; list 200 0.000567s; write {"name":"f30","size":1} 201 0.000769s
+  +83492 ms: yes; list 200 0.000640s; write  000 10.002844s
+  +95515 ms: no: writes_failed; list 200 0.000735s; write  000 10.001948s
+  +123593 ms: no: writes_failed; list 200 0.000575s; write  000 10.002628s
+  +153675 ms: no: writes_failed; list 200 0.000609s; write  000 10.002508s
+  [+163 s] tmpfs                   153600    152200      1400  99% /data
+  [+163 s] 16462232 1.dat;8259168 1316.dat;10878896 1317.dat;8857536 1318.dat;16308560 1319.dat;10880248 1320.dat;10879640 1321.dat;10878736 1322.dat;11027976 2.dat;8380168 3.dat;11015128 4.dat;11020112 5.dat;8380624 6.dat;11014376 7.dat;
+  +186325 ms: no: writes_failed; list 200 0.000611s; write  000 10.002752s
+  +216406 ms: no: writes_failed; list 200 0.000537s; write  000 10.002745s
+  +246486 ms: no: writes_failed; list 200 0.000534s; write  000 10.002842s
+  +276567 ms: no: writes_failed; list 200 0.000504s; write  000 10.002794s
+  [+296 s] tmpfs                   153600    152204      1396  99% /data
+  [+296 s] 16462232 1.dat;8259168 1316.dat;10878896 1317.dat;8857536 1318.dat;16308560 1319.dat;10880248 1320.dat;10879640 1321.dat;10878736 1322.dat;11027976 2.dat;8380168 3.dat;11015128 4.dat;11020112 5.dat;8380624 6.dat;11014376 7.dat;
+  +309217 ms: no: writes_failed; list 200 0.000518s; write  000 10.002311s
+  FAIL  /filer: B is restarted, both are offered: /filer: A 200 yes, B 503 no: writes_failed
+  FAIL  /health: both say yes: /health: A 503 no: heartbeat_stale, B 503 no: heartbeat_stale writes_failed
+  FAIL  verify says IDENTICAL (exit 1)
+
+== run 2
+  -- the disk of B fills up
+  ok    /health: B is filled again, both say yes (after 8413 ms)
+  [before] tmpfs                   153600     58796     94804  38% /data
+  [before] 135720 1.dat;125976 2.dat;138496 3.dat;137528 4.dat;140344 5.dat;130024 6.dat;137264 7.dat;
+  B has 0 KiB left
+  ok    /filer of B names writes_failed, 15970 ms after the disk was full
+  [full] tmpfs                   153600    152356      1244  99% /data
+  [full] 5210120 1.dat;2670096 2.dat;7741184 3.dat;2682800 4.dat;5214616 5.dat;7734576 6.dat;2681344 7.dat;
+  recorded, not checked: 60 s after there is space again /filer of B says 'no: writes_failed'
+  [freed] tmpfs                   153600    149172      4428  97% /data
+  [freed] 12819464 1.dat;248 1232.dat;2530208 1233.dat;2530792 1234.dat;1568 1235.dat;1208 1236.dat;2530504 1237.dat;848 1238.dat;17867512 2.dat;12819616 3.dat;12835792 4.dat;20413568 5.dat;10283464 6.dat;28008560 7.dat;
+  +9 ms: no: writes_failed; list 000 0.000414s; write  000 0.000273s
+  +2028 ms: no: local_unavailable; list 000 0.000355s; write  000 0.000296s
+  [+8 s] tmpfs                   153600    149156      4444  97% /data
+  [+8 s] 12819464 1.dat;248 1232.dat;2530208 1233.dat;2530792 1234.dat;1568 1235.dat;1208 1236.dat;2530504 1237.dat;848 1238.dat;17867512 2.dat;12819616 3.dat;12835792 4.dat;20413568 5.dat;10283464 6.dat;28008560 7.dat;
+  +20670 ms: no: local_unavailable; list 000 0.000332s; write  000 0.000294s
+  +24696 ms: yes; list 200 0.000792s; write {"name":"f12","size":1} 201 0.001401s
+  +40768 ms: yes; list 200 0.000626s; write {"name":"f20","size":1} 201 0.001055s
+  [+50 s] tmpfs                   153600    149068      4532  97% /data
+  [+50 s] 12819464 1.dat;30584 1232.dat;2561920 1233.dat;2561640 1234.dat;33672 1235.dat;28792 1236.dat;2560928 1237.dat;27944 1238.dat;17867544 2.dat;12819648 3.dat;12835792 4.dat;20413600 5.dat;10283464 6.dat;28008592 7.dat;
+  +63419 ms: yes; list 200 0.000784s; write {"name":"f30","size":1} 201 0.000810s
+  +83507 ms: yes; list 200 0.000610s; write {"name":"f40","size":1} 201 0.000774s
+  +103593 ms: yes; list 200 0.000628s; write {"name":"f50","size":1} 201 0.001012s
+  +123676 ms: yes; list 200 0.000735s; write {"name":"f60","size":1} 201 0.001100s
+  [+123 s] tmpfs                   153600    150012      3588  98% /data
+  [+123 s] 12819464 1.dat;460600 1232.dat;2594480 1233.dat;2590064 1234.dat;65216 1235.dat;60072 1236.dat;3202536 1237.dat;58240 1238.dat;17867544 2.dat;12819648 3.dat;12835792 4.dat;20413600 5.dat;10283464 6.dat;28008592 7.dat;
+  +146326 ms: yes; list 200 0.000570s; write {"name":"f70","size":1} 201 0.000893s
+  +166407 ms: yes; list 200 0.000752s; write {"name":"f80","size":1} 201 0.001181s
+  +186490 ms: yes; list 200 0.000639s; write {"name":"f90","size":1} 201 0.000835s
+  +206572 ms: yes; list 200 0.000620s; write {"name":"f100","size":1} 201 0.000973s
+  [+216 s] tmpfs                   153600    150844      2756  98% /data
+  [+216 s] 12819464 1.dat;496560 1232.dat;2633456 1233.dat;2629104 1234.dat;105200 1235.dat;99040 1236.dat;3642896 1237.dat;99696 1238.dat;17867544 2.dat;12819648 3.dat;12835792 4.dat;20413600 5.dat;10283464 6.dat;28008592 7.dat;
+  +229219 ms: yes; list 200 0.000609s; write {"name":"f110","size":1} 201 0.000725s
+  ok    /filer: B is restarted, both are offered (after 1 ms)
+  ok    /health: both say yes (after 2 ms)
+  ok    verify says IDENTICAL
+
+== run 3
+  -- the disk of B fills up
+  ok    /health: B is filled again, both say yes (after 9407 ms)
+  [before] tmpfs                   153600     58880     94720  38% /data
+  [before] 150360 1.dat;146424 2.dat;141112 3.dat;147448 4.dat;145368 5.dat;143744 6.dat;137624 7.dat;
+  B has 0 KiB left
+  ok    /filer of B names writes_failed, 7479 ms after the disk was full
+  [full] tmpfs                   153600    153416       184 100% /data
+  [full] 8278696 1.dat;2865320 2.dat;8268776 3.dat;8274680 4.dat;8271216 5.dat;8271272 6.dat;5562056 7.dat;
+  recorded, not checked: 60 s after there is space again /filer of B says 'no: writes_failed'
+  [freed] tmpfs                   153600    152352      1248  99% /data
+  [freed] 13687624 1.dat;5408936 1272.dat;2704816 1273.dat;10817624 1274.dat;2704368 1275.dat;8113440 1276.dat;2704720 1277.dat;8 1278.dat;5569856 2.dat;10973600 3.dat;21796480 4.dat;13680384 5.dat;10975632 6.dat;13675136 7.dat;
+  +9 ms: no: writes_failed; list 000 0.000397s; write  000 0.000250s
+  +2026 ms: no: local_unavailable; list 000 0.000293s; write  000 0.000249s
+  [+8 s] tmpfs                   153600    152332      1268  99% /data
+  [+8 s] 13687624 1.dat;5408936 1272.dat;2704816 1273.dat;10817624 1274.dat;2704368 1275.dat;8113440 1276.dat;2704720 1277.dat;8 1278.dat;5569856 2.dat;10973600 3.dat;21796480 4.dat;13680384 5.dat;10975632 6.dat;13675136 7.dat;
+  +20662 ms: no: local_unavailable; list 000 0.000291s; write  000 0.000222s
+  +26693 ms: no: writes_failed; list 200 0.000533s; write  000 10.001957s
+  +50754 ms: no: writes_failed; list 200 0.000607s; write  000 10.002090s
+  [+70 s] tmpfs                   153600    151884      1716  99% /data
+  [+70 s] 13687624 1.dat;5408936 1272.dat;2704816 1273.dat;10817624 1274.dat;2704368 1275.dat;8113440 1276.dat;2704720 1277.dat;8 1278.dat;5569856 2.dat;10973600 3.dat;21796480 4.dat;13680384 5.dat;10975632 6.dat;13675136 7.dat;
+  +81395 ms: yes; list 200 0.002685s; write {"name":"f29","size":1} 201 0.001009s
+  +83421 ms: yes; list 200 0.000893s; write {"name":"f30","size":1} 201 0.000841s
+  +103504 ms: yes; list 200 0.000657s; write {"name":"f40","size":1} 201 0.001028s
+  +123585 ms: yes; list 200 0.000641s; write {"name":"f50","size":1} 201 0.001040s
+  +143665 ms: yes; list 200 0.000675s; write  000 10.002461s
+  [+153 s] tmpfs                   153600    152828       772  99% /data
+  [+153 s] 13687624 1.dat;5512328 1272.dat;2808496 1273.dat;10817624 1274.dat;2803512 1275.dat;8213784 1276.dat;2806968 1277.dat;1824992 1278.dat;5670096 2.dat;10973632 3.dat;21796480 4.dat;13680384 5.dat;10975664 6.dat;13675200 7.dat;
+  +158254 ms: no: writes_failed; list 200 0.000698s; write  000 10.002752s
+  +186329 ms: no: writes_failed; list 200 0.000585s; write  000 10.002374s
+  +216410 ms: no: writes_failed; list 200 0.000618s; write  000 10.002877s
+  +246491 ms: no: writes_failed; list 200 0.000528s; write  000 10.001902s
+  +276573 ms: no: writes_failed; list 200 0.000745s; write  000 10.002650s
+  [+296 s] tmpfs                   153600    152828       772  99% /data
+  [+296 s] 13687624 1.dat;5512328 1272.dat;2808496 1273.dat;10817624 1274.dat;2803512 1275.dat;8213784 1276.dat;2806968 1277.dat;1824992 1278.dat;5670096 2.dat;10973632 3.dat;21796480 4.dat;13680384 5.dat;10975664 6.dat;13675200 7.dat;
+  +309227 ms: no: writes_failed; list 200 0.000624s; write  000 10.002517s
+  FAIL  /filer: B is restarted, both are offered: /filer: A 200 yes, B 503 no: writes_failed
+  FAIL  /health: both say yes: /health: A 503 no: heartbeat_stale, B 503 no: heartbeat_stale writes_failed
+  FAIL  verify says IDENTICAL (exit 1)

@@ -26,11 +26,13 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -723,7 +725,7 @@ def check_limit(value):
     return int(value)
 
 
-def heartbeat_times(base, timeout):
+def heartbeat_times(base, timeout, missing=None):
     # Use the timestamps of the existing replicated ticks. A successful HTTP
     # request to each filer alone says nothing about either sync process.
     try:
@@ -734,8 +736,29 @@ def heartbeat_times(base, timeout):
             if path.startswith(TICK_DIR + "/tick-") and not (e.get("Mode", 0) & MODE_DIR):
                 ticks[path] = calendar.timegm(time.strptime(e["Mtime"], "%Y-%m-%dT%H:%M:%SZ"))
         return ticks
+    except FileNotFoundError:
+        return missing          # the filer answered, but nobody has written a heartbeat to it yet
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, OverflowError):
         return None
+
+
+def pair_faults(beats, limit):
+    """(nodes, reasons, metrics) for the heartbeats read from "a" and "b". None stands for a filer without an answer."""
+    nodes = {side: ticks is not None for side, ticks in beats.items()}
+    faults = [side + "_unavailable" for side, up in nodes.items() if not up]
+    if faults:
+        return nodes, faults, {}
+    left, right = beats["a"], beats["b"]
+    if len(left) != 2 or set(left) != set(right):
+        return nodes, ["heartbeat_sources"], {}
+    now = int(time.time())
+    timestamps = list(left.values()) + list(right.values())
+    if max(timestamps) > now + 5:
+        faults.append("clock_skew")
+    age = max(0, now - min(timestamps))
+    if age > limit:
+        faults.append("heartbeat_stale")
+    return nodes, faults, {"heartbeat_age_seconds": age}
 
 
 def cmd_check(args):
@@ -745,20 +768,8 @@ def cmd_check(args):
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         reads = [pool.submit(heartbeat_times, u, args.timeout) for u in (a, b)]
         left, right = [task.result() for task in reads]
-    nodes = {"a": left is not None, "b": right is not None}
-    faults = [side + "_unavailable" for side, up in nodes.items() if not up]
-    if faults:
-        return check_result(args, nodes, faults)
-    if len(left) != 2 or set(left) != set(right):
-        return check_result(args, nodes, ["heartbeat_sources"])
-    now = int(time.time())
-    timestamps = list(left.values()) + list(right.values())
-    if max(timestamps) > now + 5:
-        faults.append("clock_skew")
-    age = max(0, now - min(timestamps))
-    if age > args.max_age_seconds:
-        faults.append("heartbeat_stale")
-    return check_result(args, nodes, faults, heartbeat_age_seconds=age)
+    nodes, faults, metrics = pair_faults({"a": left, "b": right}, args.max_age_seconds)
+    return check_result(args, nodes, faults, **metrics)
 
 
 def cmd_status(args):
@@ -792,6 +803,312 @@ def cmd_status(args):
         print("replication: not checked, a node is down. The node that is up keeps serving reads and writes.")
     print("HEALTHY" if ok else "DEGRADED")
     return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- HTTP checks for load balancers
+
+MAX_REQUEST = 8192              # bytes of request line and headers
+REQUEST_SECONDS = 5             # for the whole request and its answer
+MAX_CONNECTIONS = 64
+HTTP_STATUS = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed", 408: "Request Timeout",
+               431: "Request Header Fields Too Large", 503: "Service Unavailable"}
+HTTP_METHODS = ("GET", "HEAD", "OPTIONS")
+STORED_SECONDS = 10             # two heartbeats at the default --tick-seconds
+
+
+def say(text):
+    print(text, flush=True)
+
+
+class NodeWatch:
+    """Polls this filer, the peer's filer and the local S3 port, each in its own thread. Requests only read the last
+    results, so a peer that hangs does not delay this node and more requests do not cause more probes.
+
+    An open filer port does not show that the master and the volume server behind it can store a file. The heartbeat
+    of the sync container does: a new one in the local listing is a file this node stored since the last look. Its own
+    clock is not compared with anything. Only without a new heartbeat for STORED_SECONDS, for example because the sync
+    is broken, a small file is written and read back here. The filer never drops its change log, so a write in every
+    interval would grow it for nothing."""
+
+    def __init__(self, args, a, b):
+        self.args, self.pair = args, (a, b)
+        self.here, self.there = (a, b) if args.node == "a" else (b, a)
+        self.stop, self.lock, self.said = threading.Event(), threading.Lock(), None
+        # Next to the heartbeats: the filer keeps its metadata in several stores and chooses one by the directory. After
+        # a full disk one of them can go on refusing writes. When heartbeats fail for that reason, this file does too.
+        # The name stays the same after a restart. Killed ones would otherwise fill the directory, and a listing of more
+        # than one page counts as no answer. Two `serve` processes never share a host name, a node and a port.
+        own = "%s %s %s %s" % ((socket.gethostname(), args.node) + tuple(args.listen))
+        self.marker, self.marked = "%s/serve-%s" % (TICK_DIR, hashlib.sha256(own.encode()).hexdigest()[:32]), False
+        self.beats = None                           # (heartbeats, when that look began)
+        self.stored = None                          # this node has stored a file after this time
+        self.refused = False                        # the last write of our own failed
+        self.probes = {"local": self.look_here, "peer": self.look_there}
+        if args.s3:
+            self.probes["s3"] = lambda: anonymous_denied(*args.s3)
+        self.last = {side: (None, None) for side in self.probes}    # (result or None, when the probe began)
+
+    def look_here(self):
+        began = time.monotonic()
+        beats = heartbeat_times(self.here, self.args.timeout, missing={})
+        if beats is None:
+            return None
+        if self.beats and any(self.beats[0].get(path) != when for path, when in beats.items()):
+            self.stored = self.beats[1]
+        self.beats = (beats, began)
+        # After a refusal only a write of our own shows that it is over.
+        if self.refused or self.stored is None or began - self.stored > STORED_SECONDS:
+            self.refused = not self.store()
+        return {"beats": beats, "stores": not self.refused}
+
+    def store(self):
+        """Write one file through the filer and read it back. That needs the master and the volume server too."""
+        began, body, url = time.monotonic(), uuid.uuid4().hex.encode(), self.here + self.marker
+        self.marked = True
+        try:
+            if (call("PUT", url, data=body, timeout=self.args.timeout)[0] not in (200, 201)
+                    or call("GET", url, timeout=self.args.timeout) != (200, body)):
+                return False
+        except (OSError, http.client.HTTPException):
+            return False
+        self.stored = began
+        return True
+
+    def look_there(self):
+        if same_endpoint(*self.pair):
+            return {"same": True}
+        beats = heartbeat_times(self.there, self.args.timeout)
+        return None if beats is None else {"beats": beats}
+
+    def state(self):
+        """What /state shows. It holds numbers and fixed words, never a path, an address or a host name."""
+        now, last = time.monotonic(), dict(self.last)
+
+        def recent(side):
+            result, began = last.get(side, (None, None))
+            return result if began is not None and now - began <= self.args.stale_after else None
+        me, peer = recent("local"), recent("peer")
+        if me:
+            filer = [] if me["stores"] else ["writes_failed"]
+        else:
+            # An answer that is too old means that the poller itself is stuck.
+            filer = ["local_stale" if last["local"][0] else "local_unavailable"]
+        if "s3" not in last:
+            s3 = filer + ["s3_not_configured"]
+        else:
+            s3 = filer + ([] if recent("s3") else ["s3_stale" if last["s3"][0] else "s3_unavailable"])
+        other = "b" if self.args.node == "a" else "a"
+        if peer and "same" in peer:
+            nodes, health, metrics = {"a": False, "b": False}, ["node_identity"], {}
+        else:
+            nodes, health, metrics = pair_faults({self.args.node: me and me["beats"], other: peer and peer["beats"]},
+                                                 self.args.max_age_seconds)
+        if me:
+            health = health + filer
+        stored = self.stored
+        return {"schema": 1, "tool": "weedduet", "node": self.args.node, "nodes": nodes,
+                "heartbeat_age_seconds": metrics.get("heartbeat_age_seconds"),
+                "age_seconds": {side: None if began is None else round(now - began, 1)
+                                for side, (_, began) in last.items()},
+                "stored_seconds": None if stored is None else round(now - stored, 1),
+                "filer": {"ready": not filer, "reasons": sorted(filer)},
+                "s3": {"ready": not s3, "reasons": sorted(s3)},
+                "health": {"ready": not health, "reasons": sorted(health)}}
+
+    def announce(self):
+        """One line in the journal each time an answer changes."""
+        with self.lock:
+            state = self.state()
+            line = "  ".join("%s: %s" % (k, "yes" if state[k]["ready"] else "no (%s)" % " ".join(state[k]["reasons"]))
+                             for k in ("filer", "s3", "health") if k != "s3" or self.args.s3)
+            if line != self.said:
+                self.said = line
+                try:
+                    say(line)
+                except OSError:     # nobody reads the log any more. Keep polling
+                    pass
+
+    def poll(self, side):
+        lost = False
+        while not self.stop.is_set():
+            began = time.monotonic()
+            try:
+                result = self.probes[side]() or None
+            except Exception:       # whatever went wrong, it is not an answer
+                result = None
+            self.last[side] = (result, began)
+            self.announce()
+            failed = not result or (side == "local" and not result["stores"])
+            if failed and not lost:
+                lost = True         # ask again at once, so that one lost probe does not close a node for an interval
+                continue
+            lost = failed
+            self.stop.wait(self.args.interval)
+
+    def forget(self):
+        """Remove the file of store(). What a killed `serve` leaves behind is one small file that verify skips."""
+        if self.marked:
+            try:
+                call("DELETE", self.here + self.marker, timeout=2)
+            except (OSError, http.client.HTTPException):
+                pass
+
+
+def http_answer(method, target, state):
+    """(status, content type, body) for one request."""
+    path = target.split("?", 1)[0]
+    if path not in ("/filer", "/s3", "/health", "/state"):
+        return 404, "text/plain", "not found\n"
+    if method not in HTTP_METHODS:
+        return 405, "text/plain", "method not allowed\n"
+    if path == "/state":
+        return 200, "application/json", json.dumps(state(), sort_keys=True) + "\n"
+    part = state()[path[1:]]
+    return (200, "text/plain", "yes\n") if part["ready"] else (503, "text/plain", "no: %s\n" % " ".join(part["reasons"]))
+
+
+def http_request(conn, end):
+    """The method and target of one request, or the status that refuses it."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        if len(data) > MAX_REQUEST:
+            return 431
+        left = end - time.monotonic()
+        if left <= 0:
+            return 408
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(4096)
+        except socket.timeout:
+            return 408
+        if not chunk:
+            return None
+        data += chunk
+    head = data.split(b"\r\n\r\n", 1)[0]
+    if len(head) > MAX_REQUEST:
+        return 431
+    m = re.match(r"([A-Za-z]{1,32}) ([!-~]{1,2048}) HTTP/1\.[01]\Z", head.split(b"\r\n", 1)[0].decode("latin-1"))
+    return m.groups() if m else 400
+
+
+def http_serve_one(conn, state):
+    end = time.monotonic() + REQUEST_SECONDS
+    try:
+        request = http_request(conn, end)
+        if request is None:
+            return
+        method, answer = "GET", None
+        if isinstance(request, int):
+            answer = request, "text/plain", HTTP_STATUS[request].lower() + "\n"
+        else:
+            method = request[0]
+            answer = http_answer(method, request[1], state)
+        status, kind, body = answer
+        head = ["HTTP/1.1 %d %s" % (status, HTTP_STATUS[status]), "Content-Type: " + kind,
+                "Content-Length: %d" % len(body), "Cache-Control: no-store", "Connection: close"]
+        if status == 405 or method == "OPTIONS":
+            head.append("Allow: " + ", ".join(HTTP_METHODS))
+        text = "\r\n".join(head) + "\r\n\r\n" + ("" if method == "HEAD" else body)
+        conn.settimeout(max(0.1, end - time.monotonic()))
+        conn.sendall(text.encode("ascii"))
+        # Closing with unread input resets the connection, and the client could lose the answer.
+        conn.shutdown(socket.SHUT_WR)
+        rest, end = 1 << 16, time.monotonic() + 0.5
+        while rest > 0 and time.monotonic() < end:
+            conn.settimeout(max(0.01, end - time.monotonic()))
+            chunk = conn.recv(4096)
+            rest -= len(chunk) or rest
+    except OSError:                 # includes a timeout
+        pass
+    finally:
+        conn.close()
+
+
+def http_loop(listener, state, stop):
+    """Answer requests until STOP is set. A connection above the limit is closed at once."""
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def work(conn):
+        try:
+            http_serve_one(conn, state)
+        finally:
+            slots.release()
+    listener.settimeout(0.25)
+    while not stop.is_set():
+        try:
+            conn = listener.accept()[0]
+        except socket.timeout:
+            continue
+        except OSError:
+            stop.wait(0.1)          # out of file descriptors, or the client is gone already
+            continue
+        if not slots.acquire(False):
+            conn.close()
+            continue
+        try:
+            threading.Thread(target=work, args=(conn,), daemon=True).start()
+        except RuntimeError:
+            slots.release()
+            conn.close()
+    listener.close()
+    end = time.monotonic() + 2      # let answers that are being sent finish
+    for _ in range(MAX_CONNECTIONS):
+        if not slots.acquire(timeout=max(0, end - time.monotonic())):
+            break
+
+
+def listen_address(text):
+    m = re.fullmatch(r"(?:\[([0-9A-Fa-f:.]+(?:%[\w.-]+)?)\]|([A-Za-z0-9_.-]+)):([0-9]{1,5})", text)
+    if not m or not 0 < int(m.group(3)) < 65536:
+        raise argparse.ArgumentTypeError("expected HOST:PORT, with an IPv6 address in brackets")
+    return m.group(1) or m.group(2), int(m.group(3))
+
+
+def open_listener(host, port):
+    family, kind, proto, _, address = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0]
+    s = socket.socket(family, kind, proto)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(address)
+        s.listen(MAX_CONNECTIONS)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def s3_address(text):
+    host, _, port = text.partition(":")
+    if not private_ip(host) or not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        raise argparse.ArgumentTypeError("expected the private IPv4 address and port of the local gateway")
+    return host, int(port)
+
+
+def cmd_serve(args):
+    a, b = urls(args, allow_same=True)
+    for url in (a, b):
+        endpoint_id(url)            # refuse a malformed address now, not in a thread
+    host, port = args.listen
+    try:
+        listener = open_listener(host, port)
+    except OSError as e:
+        die("cannot listen on %s port %d: %s" % (host, port, e.strerror or e), 1)
+    # The longest probe is a listing, a write and a read. It has to end before the answer before it is too old.
+    args.timeout = min(3, args.stale_after / 3)
+    watch = NodeWatch(args, a, b)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: watch.stop.set())
+    pollers = [threading.Thread(target=watch.poll, args=(side,), daemon=True) for side in watch.probes]
+    say("serving checks of node %s on %s port %d" % (args.node, host, port))
+    for t in pollers:
+        t.start()
+    http_loop(listener, watch.state, watch.stop)
+    end = time.monotonic() + 2
+    for t in pollers:
+        t.join(max(0, end - time.monotonic()))
+    watch.forget()
+    say("stopped")
+    return 0
 
 
 # ---- optional, bucket-scoped S3 access -----------------------------------
@@ -1509,6 +1826,24 @@ def main():
                    help="fail above this age of the oldest replicated heartbeat, seconds (default 30)")
     p.set_defaults(fn=cmd_check)
 
+    p = sub.add_parser("serve", help="HTTP health checks of this node for HAProxy or another load balancer",
+                       description="Answers GET, HEAD and OPTIONS on /filer, /s3, /health and /state. It never starts, "
+                                   "stops or repairs anything. Routing is not fencing: a client that knows the address "
+                                   "of a filer can still write there.")
+    pair(p)
+    p.add_argument("--node", choices=["a", "b"], required=True, help="which of the two filers is the one on this server")
+    p.add_argument("--s3", type=s3_address, metavar="IP:PORT",
+                   help="also check the S3 gateway of this server, for /s3. It has to deny an anonymous listing")
+    p.add_argument("--listen", type=listen_address, default="127.0.0.1:8889", metavar="HOST:PORT",
+                   help="address to answer on, IPv6 in brackets (default 127.0.0.1:8889). There is no login")
+    p.add_argument("--interval", type=float, default=2, metavar="S", help="seconds between probes (default 2)")
+    p.add_argument("--stale-after", type=float, default=10, metavar="S",
+                   help="treat a node as unknown when its last answer is older than this, seconds (default 10). At "
+                        "least twice --interval, and at least 1 above it")
+    p.add_argument("--max-age-seconds", type=check_limit, default=30, metavar="N",
+                   help="/health fails above this age of the oldest replicated heartbeat, seconds (default 30)")
+    p.set_defaults(fn=cmd_serve)
+
     p = sub.add_parser("status", help="are both nodes up, and does a write on one arrive on the other")
     pair(p)
     p.add_argument("--timeout", type=float, default=15, help="seconds to wait for the marker file (default 15)")
@@ -1615,6 +1950,12 @@ def main():
             ap.error("--path must be an absolute user directory without empty, . or .. components")
     if args.cmd == "check" and not 1 <= args.timeout <= 999:
         ap.error("check: --timeout must be between 1 and 999 seconds")
+    if args.cmd == "serve" and not 0.2 <= args.interval <= 60:
+        ap.error("serve: --interval must be between 0.2 and 60 seconds")
+    # An answer keeps getting older until the next probe has ended. Without room for that a healthy node would go stale.
+    # Rounded, because 0.64 + 1 is more than 1.64 in floating point.
+    if args.cmd == "serve" and not round(args.interval + max(args.interval, 1), 6) <= args.stale_after <= 300:
+        ap.error("serve: --stale-after must be at least twice --interval, at least 1 second above it, and at most 300 seconds")
     if not args.cmd:
         ap.print_help()
         return 2

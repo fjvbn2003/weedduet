@@ -7,6 +7,16 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Added `serve`, HTTP health checks for load balancers. `/filer` is 200 while the
+  local filer answers and the node has stored a file lately, `/s3` also asks the
+  local S3 gateway, `/health` runs the checks of `check`, and `/state` shows all
+  reasons. Broken replication changes `/health` only. The guide prefers one active
+  node, explains that clients can see older files after a move, and ships a
+  HAProxy file and a systemd unit. [Sending clients to one of the two nodes](docs/routing.md).
+  Existing commands and containers are unchanged.
+- `make routing` runs `serve` and both files against two nodes. A CI job does it with
+  the haproxy package of Ubuntu 24.04.
+
 - Resume replication when the server container started by `up` restarts. Its
   sync container shared the old network namespace and kept retrying there, so
   the peer's changes stopped until somebody restarted it. The sync container

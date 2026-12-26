@@ -32,6 +32,10 @@ and unit files to apply these defaults.
 - `--server-arg` passes arguments to SeaweedFS. It does not mount files.
   Configure and test any native `security.toml` deployment separately.
 
+- `serve` has no login and no TLS. It shows whether the two nodes work, but no
+  address, path or key. Its default is loopback. For another host, use a private
+  address and admit only the balancer. A balancer in front of a filer port gives
+  everyone who reaches it full access to the files.
 - The peer is trusted completely. A compromised peer can rewrite or delete
   every file on this node, as with any replication.
 - `restore-missing` trusts the operator's digest and requires external

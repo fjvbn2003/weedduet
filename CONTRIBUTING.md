@@ -91,6 +91,7 @@ Bug reports with a reproducing scenario are the most useful contribution.
   make unit                 # offline checks and guard regressions, no containers
   test/scenarios.sh                              # all scenarios; Podman, or Docker where there is no Podman
   WEEDDUET_RUNTIME=docker test/scenarios.sh t01  # Docker, one scenario
+  test/routing.sh haproxy                        # after a change to `serve` or examples/routing/
   ```
 
   They start two SeaweedFS nodes (four containers) on the local machine. The

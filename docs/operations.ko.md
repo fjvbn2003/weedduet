@@ -2,7 +2,7 @@
 
 [두 VM 순차 재부팅 결과](../test/results/operations.md#rolling-reboot) · [관찰 기록](../test/results/rolling-reboot.json)
 
-[English](operations.md) · [빠른 시작](../README.ko.md#빠른-시작) · [보안](../SECURITY.md) · [S3 쓰기 권한과 인계](s3.ko.md)
+[English](operations.md) · [빠른 시작](../README.ko.md#빠른-시작) · [보안](../SECURITY.md) · [S3 쓰기 권한과 인계](s3.ko.md) · [로드 밸런서](routing.ko.md)
 
 ## 복제가 정상인지 확인하기
 
@@ -68,6 +68,9 @@ bin/weedduet repair --path /documents --dry-run --max-paths 50
 [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서 `./duet-lab run seaweedfs --report report.html`로 통신 단절, 데이터 차이와 복구를 재현합니다. 임시 Docker 컨테이너를 직접 생성하므로 운영 서버 주소가 필요 없습니다.
 
 ## 서비스 종료와 재시작
+
+로드 밸런서가 `weedduet serve`를 쓴다면 이 노드의 `serve`부터 멈추고 클라이언트가
+[옮겨 갈](routing.ko.md#haproxy) 때까지 기다리세요.
 
 `down`은 컨테이너 이름과 구성 정보를 확인하고, 중지된 컨테이너만 ID로
 제거합니다. 이미 없는 컨테이너는 정상으로 처리합니다. 런타임에 연결할 수 없거나
