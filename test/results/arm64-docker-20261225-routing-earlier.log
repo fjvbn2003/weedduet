@@ -1,0 +1,87 @@
+== the examples and the documentation show the same text
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.012s
+
+OK
+Test run wd-f580a58918b29891e69507c2
+weedduet routing: Docker version 29.7.2, build a7dcaa6, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-25T22:34:59Z
+  weedduet  0.1.0
+  python    3.9.6
+  host      macOS 26.5.2, Darwin 25.5.0 arm64
+  runtime   Docker version 29.7.2, build a7dcaa6
+  engine    Docker Desktop, kernel 7.0.12-linuxkit, aarch64
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  platform  linux/arm64
+  seaweedfs version 30GB 3.85 7d7e06681 linux arm64
+== haproxy: one active server through a stop, a freeze, a cut link and refused writes
+  haproxy is not installed here. Only the answers it would act on are checked.
+  | replaced: bind 127.0.0.1:62241
+  | replaced: default-server check port 62230 inter 2s downinter 1s fall 2 rise 2 on-marked-down shutdown-sessions
+  | replaced: server node_a 127.0.0.1:18888
+  | replaced: server node_b 127.0.0.1:28888 backup
+  -- a healthy pair
+  ok    /filer: both are offered (after 54 ms)
+  ok    /health: both say yes (after 2 ms)
+  ok    /s3 is refused where no gateway was named (after 2 ms)
+  ok    /filer: both stay offered for 25 s (459 answers from each)
+  ok    meanwhile serve wrote nothing, the heartbeats were enough (A stored a file 4.2 s ago or less)
+  -- A is stopped, a file changes on B, A returns
+  the stop took 10249 ms
+  ok    /filer: only B is offered (after 2 ms)
+  ok    /health: both say no (after 1420 ms)
+  ok    /filer: A is offered again (after 22117 ms)
+  at that moment A had 'v1' where B had 'v2'
+  ok    A had the newer file 4151 ms after it was offered again
+  ok    /health: both say yes (after 1814 ms)
+  -- a planned stop of B: first its serve, then the node
+  ok    /filer: only A is offered (after 53 ms)
+  ok    /health: both say yes (after 27797 ms)
+  -- A is frozen while a client writes to it
+  ok    a write sent straight to A gets no answer and its client gives up
+  ok    /filer: only B is offered (after 3628 ms)
+  that was 4744 ms after the freeze
+  ok    B accepts a newer version of the same file
+  ok    the documented limit, A finished the old write after the freeze and it replaced the newer file on B (17 ms)
+  ok    /filer: A is offered again (after 2 ms)
+  ok    /health: both say yes (after 2 ms)
+  recorded, not checked: A has 'new-on-b' and B has 'old-on-a'
+  ok    an operator who knows that B was right copies it back
+  -- the link between the servers is cut
+  ok    /health: both say no (after 26906 ms)
+  ok    it names the heartbeat (after 2 ms)
+  ok    /filer: both stay offered for 15 s (269 answers from each)
+  ok    the documented limit, B still answers with the older file
+  ok    /health: the link is back, both say yes (after 9549 ms)
+  -- the sync containers of both nodes are stopped, so nobody writes a heartbeat
+  ok    /filer: both stay offered for 45 s (785 answers from each)
+  ok    /health: both say no (after 3 ms)
+  ok    serve wrote its own small file instead (A stored a file 7.2 s ago or less)
+  ok    /health: both say yes (after 1733 ms)
+  -- B counts its disk as full: it still returns files and refuses writes
+  ok    /filer of B names writes_failed, 20637 ms after the start command
+  ok    at that moment B still returned a file (200) and refused a write (500)
+  ok    /filer: only A is offered (after 3 ms)
+  ok    /filer: both are offered (after 176 ms)
+  ok    /health: both say yes (after 1756 ms)
+  -- the disk of B fills up
+  ok    /health: B is filled again, both say yes (after 1982 ms)
+  B has 0 KiB left
+  ok    /filer of B names writes_failed, 69146 ms after the disk was full
+  recorded, not checked: 60 s after there is space again /filer of B says 'yes'
+  ok    /filer: B is restarted, both are offered (after 22375 ms)
+  ok    /health: both say yes (after 9564 ms)
+  ok    verify says IDENTICAL
+  -- A with an S3 gateway
+  ok    /s3: the gateway answers and denies an anonymous listing (after 121 ms)
+  ok    /s3 is refused where nothing listens on the S3 port (after 2 ms)
+  ok    /filer does not depend on S3
+  ok    /s3 is refused while A is frozen (after 4793 ms)
+  ok    /s3 is offered again (after 2 ms)
+  ok    every serve removed its own file when it stopped
+  skipped: HAProxy itself did not run, because it is not installed. The checks above are about the nodes and serve only.
+== systemd: the user unit, without a node
+  skipped: systemd is not installed here
+== result: 44 ok, 0 failed, parts skipped: haproxy systemd (759 s)

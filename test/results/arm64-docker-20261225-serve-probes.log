@@ -1,0 +1,95 @@
+Probes of `weedduet serve` on the arm64 Docker host, 2026-12-25 (UTC). The unreleased version with `serve`, Docker 29.7.2
+(Docker Desktop), macOS 26.5.2 arm64, image chrislusf/seaweedfs:3.85
+(sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a, linux/arm64).
+These are one-off experiments, not part of test/routing.sh. Each ran once with the test rig (test/lib.sh): two nodes as
+containers on one machine, one `serve` for each with the default intervals. The text above each block says what was done.
+"serve" is the answer of /filer, asked every 0.1 s. "client" is a PUT of 32 bytes to the same node, one after another with
+a time limit of 2 s. Only changes are printed, with the seconds since the start of the block.
+
+### Probe 1: a healthy node under load
+# 24 parallel uploads of 8 MB each to A for 40 s.
+   0.00 serve  200 yes
+   0.00 client PUT 201
+totals {'200 yes': 375}
+
+### Probe 2: a node is stopped while a client writes to it
+# `docker restart -t 30` of A after 3 s, its serve keeps running. "restart returned" is the end of that command.
+   0.00 serve  200 yes
+   0.00 client PUT 201
+   3.00 client PUT timeout
+  13.96 serve  503 no: writes_failed
+  32.54 client PUT RemoteDisconnected
+  33.26 client PUT ConnectionRefusedError
+restart returned
+  33.36 client PUT RemoteDisconnected
+  33.95 serve  503 no: local_unavailable
+  34.13 client PUT ConnectionResetError
+  34.24 client PUT RemoteDisconnected
+  34.68 client PUT ConnectionResetError
+  34.79 client PUT RemoteDisconnected
+  40.68 client PUT ConnectionResetError
+  40.79 client PUT RemoteDisconnected
+  55.38 client PUT 201
+  56.07 serve  200 yes
+totals {'200 yes': 164, '503 no: writes_failed': 184, '503 no: local_unavailable': 203}
+
+### Probe 3: a node is killed while a client writes to it
+# `docker kill` of A after 3 s, `docker start` 1 s later.
+   0.00 serve  200 yes
+   0.00 client PUT 201
+   3.01 client PUT RemoteDisconnected
+   3.22 client PUT ConnectionRefusedError
+   4.02 serve  503 no: local_unavailable
+   4.40 client PUT RemoteDisconnected
+  10.07 client PUT ConnectionResetError
+  10.19 client PUT RemoteDisconnected
+  20.83 client PUT 201
+  22.10 serve  200 yes
+totals {'200 yes': 295, '503 no: local_unavailable': 166}
+
+### Probe 4: short freezes
+# A was paused for 1 s, five times in 30 s.
+   0.00 serve  200 yes
+   0.00 client PUT 201
+totals {'200 yes': 326}
+
+### Probe 5: 64 idle connections to `serve`
+# Then /filer was asked every 0.1 s on a new connection. (seconds, answer), changes only.
+[(0.0, 'ConnectionResetError'), (5.28, 200)]
+
+### Probe 6: files of killed `serve` processes, before the name of the file was fixed
+# A `serve` was killed with SIGKILL three times. Entries are those of /.weedduet/tick/. Then 1000 such files were
+# written by hand and both nodes were asked 15 s later. This is why the file now keeps its name.
+entries now 4
+entries after three SIGKILLs: 7
+a: yes b: yes
+with 1000 leftovers: a: no: local_unavailable / b: no: local_unavailable ; client PUT on A 201
+DEGRADED a_unavailable b_unavailable
+
+### Probe 7: all volume slots in use
+# Both nodes with --volume-max 7. /x/y is a plain file, /buckets/foo/y and /buckets/bar/y belong to new buckets.
+plain file 201  bucket file 500 bucket 2 500  /filer a: yes  b: yes
+20 s later: plain file 201  bucket file 500  /filer a: yes  /health yes
+{"error":"rpc error: code = Unknown desc = failed to find writable volumes for collection:foo replication:000 ttl: error: No writable volumes and no free volumes left for {\"collection\":\"foo\",\"replication\":{},\"ttl\":{\"Count\":0,\"Unit\":0},\"preallocate\":67108864}"}
+
+### Probe 8: a disk that is really full
+# B on a tmpfs of 150 MiB with --volume-size-limit-mb 8. The disk was filled with dd at 0 s. "N of 40 directories" is one
+# PUT to each of /d1 to /d40. After the first of these the space was freed, and 60 s later they were asked twice more. Then
+# the server container of B was restarted. The list of the 40 results on the full disk was shortened by hand.
+tick entries on B (chunks or inline):
+  /.weedduet/tick/serve-86 chunks 1 content False
+  /.weedduet/tick/serve-b2 chunks 1 content False
+  /.weedduet/tick/tick-a chunks 1 content False
+  /.weedduet/tick/tick-b chunks 1 content False
+before: 0 of 40 directories refuse a write:  /filer b: yes
+tmpfs                   153600    153600         0 100% /data
+   0.00 serve  200 yes
+   0.00 client PUT 201
+   2.88 client PUT 500
+  27.68 serve  503 no: writes_failed
+  51.98 client PUT timeout
+totals {'200 yes': 257, '503 no: writes_failed': 576}
+full: 40 of 40 directories refuse a write: all of them no answer within 5 s  /filer b: no: writes_failed
+freed-60s: 9 of 40 directories refuse a write: d2:500 d6:500 d10:500 d11:500 d19:500 d20:500 d22:500 d26:500 d39:500  /filer b: no: writes_failed
+freed-again: 9 of 40 directories refuse a write: d2:500 d6:500 d10:500 d11:500 d19:500 d20:500 d22:500 d26:500 d39:500  /filer b: no: writes_failed
+restarted: 0 of 40 directories refuse a write:  /filer b: yes

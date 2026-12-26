@@ -35,6 +35,7 @@ Python 3.9 이상, Make, 로컬 컨테이너 엔진을 갖춘 별도 테스트 �
 test/scenarios.sh t01
 ```
 
+`serve`나 `examples/routing/`을 바꾸면 `test/routing.sh haproxy`도 실행합니다.
 S3 권한이나 기동 절차를 바꾸면 [`make test T=t10`](docs/s3.ko.md)도 실행합니다.
 시험에서 만든 임시 키가 `KEEP=1`로 남은 디렉터리에 있을 수 있습니다.
 명령 출력만 검토 후 공유하고 정책 파일과 원본 서비스 로그는 첨부하지 마세요.

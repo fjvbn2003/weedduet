@@ -279,6 +279,11 @@ A healthy check exits 0. A degraded check exits 1. The threshold above is an exa
 Use `repair --dry-run --max-paths 50` to inspect a plan without even a marker write. Stop writers and review deletes before copying.
 
 See the [operations guide](docs/operations.md) for metrics and recovery steps.
+
+`weedduet serve` answers HTTP health checks, so that HAProxy or another balancer
+can send clients to one node and move them when it stops storing files. After a
+move clients can see older files. [Sending clients to one of the two nodes](docs/routing.md).
+
 To try a partition on a disposable pair, run
 `./duet-lab run seaweedfs --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).
 
@@ -292,6 +297,7 @@ To try a partition on a disposable pair, run
 | `s3-check --s3-config FILE --s3-access MODE` | Validate the file and access mode. Add `--probe IP:PORT` to check that anonymous listing is denied. |
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
 | `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
+| `serve --node a\|b [--s3 IP:PORT]` | Answers `/filer`, `/s3`, `/health` and `/state` over HTTP for a [load balancer](docs/routing.md). It writes one small file when there is no new heartbeat. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
 | `verify [--wait N] [--path /dir] [--min-files N] [--read-data] [--max-bytes N] [--expect-sha256 HEX] [--summary]` | Compare listings or [read both copies and check a reviewed digest](docs/operations.md#compare-against-a-reviewed-record). Exit 0 for a match. Stop on any other result. |
 | `restore-missing --path /dir --expect-sha256 HEX [--apply]` | Preview missing files against a trusted digest. Explicit apply requires all other writers to be stopped. |

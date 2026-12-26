@@ -16,6 +16,9 @@ README and in `docs/scenarios.md`.
 | `arm64-docker-20261210-probes.log` | same | same | three probes that are not part of `scenarios.sh`; see below |
 | `x86_64-docker-20261210-ci.log` | Ubuntu 26.04.1, x86_64, GitHub Actions runner `ubuntu-latest` | Docker 29.4.2 | 28 ok, 0 failed, 343 s |
 | `x86_64-podman-20261210-rerun1-guard.log`, `x86_64-podman-20261210-rerun2-guard.log` | the x86_64 Podman host | | not output of `scenarios.sh`: the record that nothing else ran during the two reruns; see below |
+| `arm64-docker-20261225-routing.log` | macOS 26.5.2, arm64, Docker Desktop | Docker 29.7.2 | `test/routing.sh`, not `scenarios.sh`: 48 ok, 0 failed, 738 s. HAProxy and systemd were not installed, so it ended with status 77. The unreleased version with `serve` |
+| `arm64-docker-20261225-routing-earlier.log` | same | same | the same script before `serve` kept the name of its file and before the check for that: 44 ok, 0 failed, 759 s, status 77 |
+| `arm64-docker-20261225-serve-probes.log` | same | same | eight single trials of `serve` that are not part of `test/routing.sh`. The text above each block says what was done |
 
 The first lines of each scenario log name what was tested: the weedduet
 version, Python, the host, the runtime and its engine, the image reference,

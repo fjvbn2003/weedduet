@@ -2,7 +2,7 @@
 
 [Rolling reboot on two guests](../test/results/operations.md#rolling-reboot) · [Observations](../test/results/rolling-reboot.json)
 
-[한국어](operations.ko.md) · [Quick start](../README.md#quick-start) · [Security](../SECURITY.md) · [S3 access and handoff](s3.md)
+[한국어](operations.ko.md) · [Quick start](../README.md#quick-start) · [Security](../SECURITY.md) · [S3 access and handoff](s3.md) · [Load balancers](routing.md)
 
 ## Is replication healthy?
 
@@ -68,6 +68,9 @@ Checksums come from filer metadata. Copying checks the length and, when availabl
 Run `./duet-lab run seaweedfs --report report.html` inside [Duet Lab](https://github.com/fjvbn2003/duet-lab) to see a disposable pair disconnect, disagree and converge. This rehearsal creates its own Docker containers and uses no production addresses.
 
 ## Stopping and restarting a node
+
+If a load balancer uses `weedduet serve`, stop the `serve` of this node first and
+wait until its clients have [moved](routing.md#haproxy).
 
 `down` checks the name and container layout, stops by ID and only removes a
 stopped container. It accepts an absent container. A failed runtime query

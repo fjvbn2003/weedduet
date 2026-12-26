@@ -1,0 +1,11 @@
+[Unit]
+Description=weedduet health checks for a load balancer
+
+[Service]
+EnvironmentFile=%h/weedduet/weedduet.env
+ExecStart=/usr/bin/python3 %h/weedduet/bin/weedduet serve --node a --listen 192.0.2.11:8889
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

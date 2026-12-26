@@ -270,6 +270,10 @@ bin/weedduet check --prometheus --max-age-seconds 30
 정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
 표시 파일도 남기지 않는 `repair --dry-run --max-paths 50`으로 계획을 보고, 쓰기를 멈춘 뒤 삭제된 파일이 되살아나지 않는지 확인합니다.
 
+`weedduet serve`는 HTTP 상태 검사에 답합니다. HAProxy 같은 로드 밸런서가 클라이언트를 한
+노드로 보내고, 그 노드가 파일을 저장하지 못하면 다른 노드로 옮길 수 있습니다. 옮긴 뒤에는
+예전 파일이 보일 수 있습니다. [클라이언트를 두 노드 중 한쪽으로 보내기](docs/routing.ko.md).
+
 [운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
 [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
 `./duet-lab run seaweedfs --report replay.html`로 임시 노드 두 대의 통신 단절을 재현할 수 있습니다.
@@ -284,6 +288,7 @@ bin/weedduet check --prometheus --max-age-seconds 30
 | `s3-check --s3-config FILE --s3-access MODE` | 파일과 권한을 검사합니다. `--probe IP:PORT`를 추가하면 익명 목록 조회 거부도 확인합니다. |
 | `down` | 컨테이너 둘과 동기화 컨테이너의 익명 볼륨을 지웁니다. 데이터 볼륨이나 디렉터리는 남습니다. |
 | `check [--json] [--max-age-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
+| `serve --node a\|b [--s3 IP:PORT]` | [로드 밸런서](docs/routing.ko.md)가 묻는 `/filer`, `/s3`, `/health`, `/state` 에 HTTP 로 답합니다. 새 하트비트가 없으면 작은 파일 하나를 직접 씁니다. |
 | `status` | 두 filer 를 확인한 뒤, 노드마다 표시 파일을 쓰고 반대쪽에 도착하는 시간을 잽니다. 정상이면 0, 아니면 1 로 끝납니다. |
 | `verify [--wait N] [--path /dir] [--min-files N] [--read-data] [--max-bytes N] [--expect-sha256 HEX] [--summary]` | 이름·크기와 체크섬을 비교합니다. [전체 파일을 읽고 이전 기록과 비교하기](docs/operations.ko.md#검토한-기록과-비교하기). 0은 일치, 0 이외의 값은 중단 신호입니다. |
 | `restore-missing --path /dir --expect-sha256 HEX [--apply]` | 승인한 해시와 누락 목록을 대조합니다. 모든 쓰기 차단 후 명시적으로 복사를 승인합니다. |
