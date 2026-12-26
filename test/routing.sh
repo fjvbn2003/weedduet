@@ -195,7 +195,7 @@ part_haproxy() {
   # The last deletion on B still has to arrive on A.
   for _ in $(seq 50); do [ "$(own_files)" = none ] && break; sleep 0.2; done
   [ "$(own_files)" = none ] && ok "every serve removed its own file when it stopped" || bad "serve left files behind: $(own_files)"
-  ct_rm 2 "$RIG-b-disk" >/dev/null 2>&1
+  ct_rm 2 "$RIG-b-disk" >/dev/null 2>&1   # still there if fill_disk ended early
   rig_down
   [ -n "$HAPROXY" ] || skip_part haproxy "HAProxy itself did not run, because it is not installed. The checks above are about the nodes and serve only."
 }
@@ -344,9 +344,13 @@ refuse_writes() {
 }
 
 # A disk that is really full. SeaweedFS keeps its metadata in several stores next to the files. One whose log could
-# not be written goes on refusing after there is space again. B gets a small disk of its own for this.
+# not be written goes on refusing after there is space again. The filer of 3.85 also stores its change log again and
+# again while the entry for it cannot be written. Nothing refers to these copies, so space that is freed later can be
+# too little, and a restart does not always help. The way back that always works is an empty node.
+# B gets a small disk of its own for this.
+b_used() { $CT exec "$RIG-b" sh -c 'cat /data/*.dat | wc -c' 2>/dev/null; }
 fill_disk() {
-  local t0 t
+  local t0 t before after
   echo "  -- the disk of B fills up"
   [ "$CT" = docker ] || { echo "  not run with $CT: rootless Podman cannot mount the small disk (a tmpfs volume)"; return 0; }
   node_down b && $CT volume rm "$RIG-b-data" >/dev/null &&
@@ -354,15 +358,23 @@ fill_disk() {
     $CT run -d --name "$RIG-b-disk" -v "$RIG-b-data:/data" --entrypoint sleep "$IMG" 3600 >/dev/null &&   # keeps it mounted while B restarts
     node_up b --volume-size-limit-mb 8 || { bad "B with a small disk"; return 1; }
   answers "/health: B is filled again, both say yes" /health both 90
+  before=$(b_used)
   $CT exec "$RIG-b" sh -c 'dd if=/dev/zero of=/data/fill bs=1M 2>/dev/null; df -k /data | tail -1' | awk '{ print "  B has " $4 " KiB left" }'
   t0=$(ms)
   t=$($BAL reason 150 /filer writes_failed "$SERVE_B:$HP") && ok "/filer of B names writes_failed, $(( $(ms) - t0 )) ms after the disk was full" || bad "B: $t"
   sleep 60
   $CT exec "$RIG-b" rm /data/fill || bad "free the space"
   sleep 60
+  after=$(b_used)
   echo "  recorded, not checked: 60 s after there is space again /filer of B says '$(curl -s -m 3 "http://$SERVE_B:$HP/filer")'"
+  echo "  recorded, not checked: the volume files of B grew from ${before:-?} to ${after:-?} bytes, $($CT exec "$RIG-b" df -k /data | awk 'END { print $4 }') KiB are left"
+  echo "  recorded, not checked: metadata log write failed: $($CT logs "$RIG-b" 2>&1 | grep -c 'metadata log write failed') times"
   $CT restart -t 30 "$RIG-b" >/dev/null && $CT start "$RIG-b-sync" >/dev/null || bad "restart B"
-  answers "/filer: B is restarted, both are offered" /filer both 60
+  t=$($BAL answers 60 /filer both "$ADDR_A:$HP" "$SERVE_B:$HP") && t="yes, after $t ms" || t="no: $t"
+  echo "  recorded, not checked: B is offered within 60 s after a restart: $t"
+  # As in docs/routing.md: B starts again without its data and copies the files from A.
+  node_down b && ct_rm 2 "$RIG-b-disk" >/dev/null 2>&1 && $CT volume rm "$RIG-b-data" >/dev/null && node_up b || { bad "B without its data"; return 1; }
+  answers "/filer: B started empty, both are offered" /filer both 60
   answers "/health: both say yes" /health both 90
 }
 

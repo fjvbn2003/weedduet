@@ -92,17 +92,33 @@ A node with a full disk gets no clients at all, not even for reads. The two disk
 hold the same files, so **they tend to fill at the same time, and then both nodes
 answer 503**. Watch the free space.
 
-**After a full disk, restart the server container of that node** (`weedduet` and
-then `weedduet-sync`). SeaweedFS 3.85 keeps the metadata of different directories
-in different stores. In a trial some of them went on refusing writes after there
-was space again, until the restart. `serve` notices this only for the directory of
-the heartbeats.
+**A node whose disk was full may have to start again empty.** Free space, restart
+its server container (`weedduet`, then `weedduet-sync`) and look at the free space
+again some minutes later. There are two reasons why this can fail with SeaweedFS 3.85:
+
+- While the filer cannot write its metadata it stores the same part of its change log
+  again on every retry. Nothing refers to these copies and nothing removes them. In
+  three CI runs with a disk of 150 MB the volume files grew from 1 MB to 120 MB or
+  more in two to three minutes. Of 94 MB that were freed, 1 to 4 MB were left. A restart brought the node
+  back in one run. In the other two it took writes for a while and then refused them
+  again ([log](../test/results/x86_64-docker-20261226-full-disk.log)). SeaweedFS 4.53
+  and later remove the copies ([change](https://github.com/seaweedfs/seaweedfs/pull/12455)).
+  weedduet was not tested with those versions.
+- The metadata of different directories is in different stores. In a trial some of
+  them went on refusing writes after there was space again, until the restart. `serve`
+  notices this only for the directory of the heartbeats.
+
+If the space does not come back, stop `serve` on that node and find out with
+[`verify`](operations.md#verify-the-actual-files) which files only this node has. **They
+are lost in the next step**, so copy them first. Then run `weedduet down` there, remove
+its data and run `weedduet up` with the options it had. It copies all files from the
+other node.
 
 ### What it does not see
 
 - A failure of writes at once. While heartbeats were new, it takes up to about
   15 s to notice that the node stopped storing files. A disk that fills up takes
-  longer, 28 to 69 s in three tests. Heartbeats can still be stored while the writes
+  longer, 7 to 69 s in our tests. Heartbeats can still be stored while the writes
   of clients already fail.
 - Files that are missing or differ on this node. `/filer` says 200 for a node that
   has just come back and has not caught up. Use [`verify`](operations.md#verify-the-actual-files).
@@ -239,7 +255,7 @@ same machine.
 | Link between the nodes cut | `/health` 503 on both after 26.7 s. `/filer` stayed 200 on both, and B still had the older file. | 26.9 s |
 | Both sync containers stopped for 45 s | `/filer` stayed 200 on both, `/health` was 503. | the same |
 | B with a really full disk | `/filer` of B was 503 after 43 s. | 69 s |
-| 60 s after the disk of B had space again | `/filer` of B was still 503. A restart of B ended it. | 200 before the restart |
+| 60 s after the disk of B had space again | `/filer` of B was still 503. A restart of B ended it in these two runs, but not always, see above. | 200 before the restart |
 
 After the freeze the two versions had crossed in both runs: A had the newer file and
 B the old one, while `/health` said yes. `/health` does not compare files. `verify` does.
@@ -254,9 +270,20 @@ B the old one, while `/health` said yes. `/health` does not compare files. `veri
 - 64 idle connections closed the port of `serve` to everyone else for 5 s.
 
 **HAProxy and the systemd unit were not part of these runs.** They were not installed
-on that machine. The CI job `routing` runs both on Ubuntu 24.04 with Docker, and
-HAProxy with Podman too. No result is recorded here yet. Nothing ran on two
-separate servers.
+on that machine. CI ran the example with HAProxy 2.8.30 on Ubuntu 24.04, x86_64, one
+trial each ([Docker 28.0.4](../test/results/x86_64-docker-20261226-routing-ci.log),
+[Podman 4.9.3](../test/results/x86_64-podman-20261226-routing-ci.log)). A client opened
+a new connection for every write:
+
+| Step | Without an accepted write, Docker | Podman | Clients afterwards |
+| --- | --- | --- | --- |
+| A stopped, `docker stop -t 30` | 14.2 s | 12.7 s | stayed on B when A returned |
+| A frozen | 7.1 s | 7.2 s | stayed on B when A continued |
+| Planned stop of B, its `serve` first | 0.05 s | 0.05 s | moved to A |
+
+The Docker run has one failed check. It expected B to be back 60 s after the restart
+that followed the full disk, see [above](#how-it-knows-that-a-node-stores-files). The systemd unit
+started with systemd 255. Nothing ran on two separate servers.
 
 ```sh
 test/routing.sh                  # both parts

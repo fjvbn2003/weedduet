@@ -19,6 +19,9 @@ README and in `docs/scenarios.md`.
 | `arm64-docker-20261225-routing.log` | macOS 26.5.2, arm64, Docker Desktop | Docker 29.7.2 | `test/routing.sh`, not `scenarios.sh`: 48 ok, 0 failed, 738 s. HAProxy and systemd were not installed, so it ended with status 77. The unreleased version with `serve` |
 | `arm64-docker-20261225-routing-earlier.log` | same | same | the same script before `serve` kept the name of its file and before the check for that: 44 ok, 0 failed, 759 s, status 77 |
 | `arm64-docker-20261225-serve-probes.log` | same | same | eight single trials of `serve` that are not part of `test/routing.sh`. The text above each block says what was done |
+| `x86_64-docker-20261226-routing-ci.log` | Ubuntu 24.04, x86_64, GitHub Actions | Docker 28.0.4 | `test/routing.sh` with HAProxy 2.8.30 and systemd 255: 63 ok, 1 failed, 831 s, and 7 ok, 0 failed. The failed check expected B back 60 s after the restart that follows the full disk |
+| `x86_64-podman-20261226-routing-ci.log` | same | Podman 4.9.3 | `test/routing.sh haproxy`: 60 ok, 0 failed, 509 s. Without the full disk |
+| `x86_64-docker-20261226-full-disk.log` | same | Docker 28.0.4 | the full-disk step of three more runs with more output: how the volume files of B grow, and B after a restart |
 
 The first lines of each scenario log name what was tested: the weedduet
 version, Python, the host, the runtime and its engine, the image reference,

@@ -1,0 +1,115 @@
+GitHub Actions run 51877540585, job routing (podman), ubuntu-24.04 x86_64, commit 7bd7f64. Timestamps of the runner removed.
+
+== the examples and the documentation show the same text
+............
+----------------------------------------------------------------------
+Ran 12 tests in 0.007s
+
+OK
+Test run wd-fba7ea67f31e9bd9319aedfe
+weedduet routing: podman version 4.9.3, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-26T01:28:36Z
+  weedduet  0.1.0
+  python    3.12.3
+  host      Ubuntu 24.04.5 LTS, Linux 7.0.0-1020-azure x86_64
+  runtime   podman version 4.9.3
+  engine    ubuntu 24.04, kernel 7.0.0-1020-azure, amd64, rootless true
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1
+  digest    docker.io/chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a, docker.io/chrislusf/seaweedfs@sha256:d67f9b5586f73b6623c143489849c958ae0ec36a698bf4243a19df07cfa28c22
+  platform  linux/amd64
+  seaweedfs version 30GB 3.85 7d7e06681 linux amd64
+== haproxy: one active server through a stop, a freeze, a cut link and refused writes
+  | HAProxy version 2.8.30-0ubuntu0.24.04.2 2026/10/27 - https://haproxy.org/
+  ok    haproxy -c accepts the file as shipped
+  | Configuration file is valid
+  | replaced: bind 127.0.0.1:53269
+  | replaced: default-server check port 48985 inter 2s downinter 1s fall 2 rise 2 on-marked-down shutdown-sessions
+  | replaced: server node_a 127.0.0.11:18888
+  | replaced: server node_b 127.0.0.12:28888 backup
+  -- a healthy pair
+  ok    /filer: both are offered (after 160 ms)
+  ok    /health: both say yes (after 2 ms)
+  ok    /s3 is refused where no gateway was named (after 1 ms)
+  ok    /filer: both stay offered for 25 s (487 answers from each)
+  ok    meanwhile serve wrote nothing, the heartbeats were enough (A stored a file 4.0 s ago or less)
+  ok    B is offered after its serve was killed with SIGKILL (after 156 ms)
+  ok    B is offered after its serve was killed with SIGKILL (after 158 ms)
+  ok    B is offered after its serve was killed with SIGKILL (after 156 ms)
+  ok    after that there is still one file for each serve
+  ok    haproxy -c accepts the file with the addresses of this test
+  ok    HAProxy started: new writes go to A only
+  -- A is stopped, a file changes on B, A returns
+time="2026-12-26T01:30:21Z" level=warning msg="StopSignal SIGTERM failed to stop container wd-fba7ea67f31e9bd9319aedfe-a in 30 seconds, resorting to SIGKILL"
+  the stop took 30281 ms
+  ok    /filer: only B is offered (after 2 ms)
+  ok    /health: both say no (after 2 ms)
+  ok    new writes go to B
+  ok    stop of A, counted from the start of the command: last write accepted by a at +107 ms, first by b at +12835 ms, gap 12728 ms; new connections in between: closed 1 times, timeout 6 times
+  ok    the session that was open to A is closed (12782 ms after the start of the command)
+  ok    /filer: A is offered again (after 22610 ms)
+  at that moment A had 'v2' where B had 'v2'
+  ok    A had the newer file 28 ms after it was offered again
+  ok    /health: both say yes (after 879 ms)
+  ok    A returned and no write went back to it: b 633 times
+  -- a planned stop of B: first its serve, then the node
+  ok    new writes go to A while B still runs
+time="2026-12-26T01:31:34Z" level=warning msg="StopSignal SIGTERM failed to stop container wd-fba7ea67f31e9bd9319aedfe-b in 30 seconds, resorting to SIGKILL"
+  ok    planned stop of B, counted from the end of its serve: last write accepted by b at +2343 ms, first by a at +2397 ms, gap 54 ms; new connections in between: nothing
+  ok    /filer: only A is offered (after 54 ms)
+  ok    /health: both say yes (after 24133 ms)
+  -- A is frozen while a client writes to it
+  ok    a write sent straight to A gets no answer and its client gives up
+  ok    /filer: only B is offered (after 3347 ms)
+  that was 4446 ms after the freeze
+  ok    new writes go to B
+  ok    freeze of A, counted from the start of the command: last write accepted by a at +7 ms, first by b at +7178 ms, gap 7171 ms; new connections in between: closed 1 times, timeout 3 times
+  ok    the session that was open to A is closed (7125 ms after the start of the command)
+  ok    B accepts a newer version of the same file
+  ok    the documented limit, A finished the old write after the freeze and it replaced the newer file on B (19 ms)
+  ok    /filer: A is offered again (after 2 ms)
+  ok    /health: both say yes (after 2 ms)
+  ok    A answers again and no write went back to it: b 193 times
+  recorded, not checked: A has 'old-on-a' and B has 'old-on-a'
+  ok    an operator who knows that B was right copies it back
+  -- clients are sent back to A by hand: HAProxy starts with an empty table
+  ok    new writes go to A
+  -- the link between the servers is cut
+  ok    /health: both say no (after 28886 ms)
+  ok    it names the heartbeat (after 1 ms)
+  ok    /filer: both stay offered for 15 s (292 answers from each)
+  ok    no write left A: a 834 times
+  ok    the documented limit, B still answers with the older file
+  ok    /health: the link is back, both say yes (after 9474 ms)
+  -- the sync containers of both nodes are stopped, so nobody writes a heartbeat
+  ok    /filer: both stay offered for 45 s (874 answers from each)
+  ok    /health: both say no (after 2 ms)
+  ok    serve wrote its own small file instead (A stored a file 8.3 s ago or less)
+  ok    /health: both say yes (after 3246 ms)
+  -- B counts its disk as full: it still returns files and refuses writes
+  ok    /filer of B names writes_failed, 21326 ms after the start command
+  ok    at that moment B still returned a file (200) and refused a write (500)
+  ok    /filer: only A is offered (after 2 ms)
+  ok    new writes stay on A
+  ok    /filer: both are offered (after 2 ms)
+  ok    /health: both say yes (after 3200 ms)
+  -- the disk of B fills up
+  not run with podman: rootless Podman cannot mount the small disk (a tmpfs volume)
+  ok    verify says IDENTICAL
+  -- A with an S3 gateway
+  ok    /s3: the gateway answers and denies an anonymous listing (after 156 ms)
+  ok    /s3 is refused where nothing listens on the S3 port (after 1 ms)
+  ok    /filer does not depend on S3
+  ok    /s3 is refused while A is frozen (after 4740 ms)
+  ok    /s3 is offered again (after 1 ms)
+  | haproxy: [WARNING]  (11979) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 8 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (11979) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (11979) : Backup Server filer_one/node_b is DOWN, reason: Layer4 connection problem, info: "Connection refused", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (11979) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (11979) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 5 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (11979) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (34150) : Backup Server filer_one/node_b is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (34150) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (34150) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (34150) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  ok    every serve removed its own file when it stopped
+== result: 60 ok, 0 failed, parts skipped: none (509 s)

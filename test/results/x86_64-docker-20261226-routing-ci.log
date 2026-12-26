@@ -1,0 +1,352 @@
+GitHub Actions run 51877540585, job routing (docker), ubuntu-24.04 x86_64, commit 7bd7f64. Timestamps of the runner removed.
+
+== the examples and the documentation show the same text
+............
+----------------------------------------------------------------------
+Ran 12 tests in 0.006s
+
+OK
+Test run wd-accdd722d4b75d90063d0dd9
+weedduet routing: Docker version 28.0.4, build b8034c0, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-26T01:28:25Z
+  weedduet  0.1.0
+  python    3.12.3
+  host      Ubuntu 24.04.5 LTS, Linux 7.0.0-1020-azure x86_64
+  runtime   Docker version 28.0.4, build b8034c0
+  engine    Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  platform  linux/amd64
+  seaweedfs version 30GB 3.85 7d7e06681 linux amd64
+== haproxy: one active server through a stop, a freeze, a cut link and refused writes
+  | HAProxy version 2.8.30-0ubuntu0.24.04.2 2026/10/27 - https://haproxy.org/
+  ok    haproxy -c accepts the file as shipped
+  | Configuration file is valid
+  | replaced: bind 127.0.0.1:43377
+  | replaced: default-server check port 54519 inter 2s downinter 1s fall 2 rise 2 on-marked-down shutdown-sessions
+  | replaced: server node_a 127.0.0.11:18888
+  | replaced: server node_b 127.0.0.12:28888 backup
+  -- a healthy pair
+  ok    /filer: both are offered (after 158 ms)
+  ok    /health: both say yes (after 1 ms)
+  ok    /s3 is refused where no gateway was named (after 1 ms)
+  ok    /filer: both stay offered for 25 s (490 answers from each)
+  ok    meanwhile serve wrote nothing, the heartbeats were enough (A stored a file 4.1 s ago or less)
+  ok    B is offered after its serve was killed with SIGKILL (after 155 ms)
+  ok    B is offered after its serve was killed with SIGKILL (after 155 ms)
+  ok    B is offered after its serve was killed with SIGKILL (after 155 ms)
+  ok    after that there is still one file for each serve
+  ok    haproxy -c accepts the file with the addresses of this test
+  ok    HAProxy started: new writes go to A only
+  -- A is stopped, a file changes on B, A returns
+  the stop took 10183 ms
+  ok    /filer: only B is offered (after 1 ms)
+  ok    /health: both say no (after 461 ms)
+  ok    new writes go to B
+  ok    stop of A, counted from the start of the command: last write accepted by a at +67 ms, first by b at +14240 ms, gap 14173 ms; new connections in between: closed 1 times, timeout 6 times
+  ok    the session that was open to A is closed (9945 ms after the start of the command)
+  ok    /filer: A is offered again (after 22839 ms)
+  at that moment A had 'v1' where B had 'v2'
+  ok    A had the newer file 3580 ms after it was offered again
+  ok    /health: both say yes (after 1176 ms)
+  ok    A returned and no write went back to it: b 729 times
+  -- a planned stop of B: first its serve, then the node
+  ok    new writes go to A while B still runs
+  ok    planned stop of B, counted from the end of its serve: last write accepted by b at +2590 ms, first by a at +2642 ms, gap 52 ms; new connections in between: nothing
+  ok    /filer: only A is offered (after 53 ms)
+  ok    /health: both say yes (after 28191 ms)
+  -- A is frozen while a client writes to it
+  ok    a write sent straight to A gets no answer and its client gives up
+  ok    /filer: only B is offered (after 3415 ms)
+  that was 4489 ms after the freeze
+  ok    new writes go to B
+  ok    freeze of A, counted from the start of the command: last write accepted by a at +0 ms, first by b at +7149 ms, gap 7149 ms; new connections in between: closed 1 times, timeout 3 times
+  ok    the session that was open to A is closed (7096 ms after the start of the command)
+  ok    B accepts a newer version of the same file
+  ok    the documented limit, A finished the old write after the freeze and it replaced the newer file on B (8 ms)
+  ok    /filer: A is offered again (after 2 ms)
+  ok    /health: both say yes (after 1 ms)
+  ok    A answers again and no write went back to it: b 195 times
+  recorded, not checked: A has 'old-on-a' and B has 'old-on-a'
+  ok    an operator who knows that B was right copies it back
+  -- clients are sent back to A by hand: HAProxy starts with an empty table
+  ok    new writes go to A
+  -- the link between the servers is cut
+  ok    /health: both say no (after 28719 ms)
+  ok    it names the heartbeat (after 1 ms)
+  ok    /filer: both stay offered for 15 s (295 answers from each)
+  ok    no write left A: a 850 times
+  ok    the documented limit, B still answers with the older file
+  ok    /health: the link is back, both say yes (after 9922 ms)
+  -- the sync containers of both nodes are stopped, so nobody writes a heartbeat
+  ok    /filer: both stay offered for 45 s (884 answers from each)
+  ok    /health: both say no (after 1 ms)
+  ok    serve wrote its own small file instead (A stored a file 0.5 s ago or less)
+  ok    /health: both say yes (after 3075 ms)
+  -- B counts its disk as full: it still returns files and refuses writes
+  ok    /filer of B names writes_failed, 25978 ms after the start command
+  ok    at that moment B still returned a file (200) and refused a write (500)
+  ok    /filer: only A is offered (after 1 ms)
+  ok    new writes stay on A
+  ok    /filer: both are offered (after 411 ms)
+  ok    /health: both say yes (after 2250 ms)
+  -- the disk of B fills up
+  ok    /health: B is filled again, both say yes (after 9249 ms)
+  B has 0 KiB left
+  ok    /filer of B names writes_failed, 35081 ms after the disk was full
+  recorded, not checked: 60 s after there is space again /filer of B says 'no: writes_failed'
+  FAIL  /filer: B is restarted, both are offered: /filer: A 200 yes, B 503 no: writes_failed
+  ok    /health: both say yes (after 22454 ms)
+  ok    verify says IDENTICAL
+  -- A with an S3 gateway
+  ok    /s3: the gateway answers and denies an anonymous listing (after 102 ms)
+  ok    /s3 is refused where nothing listens on the S3 port (after 1 ms)
+  ok    /filer does not depend on S3
+  ok    /s3 is refused while A is frozen (after 4846 ms)
+  ok    /s3 is offered again (after 1 ms)
+  | haproxy: [WARNING]  (5567) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (5567) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (5567) : Backup Server filer_one/node_b is DOWN, reason: Layer4 connection problem, info: "Connection refused", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (5567) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (5567) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 5 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (5567) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 1 active and 0 backup servers left. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (10642) : Backup Server filer_one/node_b is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | haproxy: [WARNING]  (10642) : Server filer_one/node_a is DOWN, reason: Layer7 wrong status, code: 503, info: "Service Unavailable", check duration: 0ms. 0 active and 1 backup servers left. Running on backup. 0 sessions active, 0 requeued, 0 remaining in queue.
+  | haproxy: [WARNING]  (10642) : Server filer_one/node_a is UP, reason: Layer7 check passed, code: 200, check duration: 0ms. 1 active and 1 backup servers online. 0 sessions requeued, 0 total in queue.
+  | serve A: serving checks of node a on 127.0.0.11 port 54519
+  | serve A: filer: no (local_unavailable)  health: no (a_unavailable)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: no (writes_failed)  health: no (writes_failed)
+  | serve A: filer: no (local_unavailable)  health: no (a_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (b_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: no (local_unavailable)  health: no (a_unavailable)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: no (b_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: no (b_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: no (b_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: no (b_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: yes  health: yes
+  | serve A: filer: no (writes_failed)  health: no (writes_failed)
+  | serve A: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve A: filer: no (local_unavailable)  health: no (a_unavailable)
+  | serve A: filer: yes  health: no (heartbeat_stale)
+  | serve A: filer: no (local_unavailable)  health: no (a_unavailable)
+  | serve A: filer: yes  health: yes
+  | serve B: serving checks of node b on 127.0.0.12 port 54519
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve B: serving checks of node b on 127.0.0.12 port 54519
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve B: serving checks of node b on 127.0.0.12 port 54519
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve B: serving checks of node b on 127.0.0.12 port 54519
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: yes  health: no (a_unavailable)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: stopped
+  | serve B: serving checks of node b on 127.0.0.12 port 54519
+  | serve B: filer: no (local_unavailable)  health: no (a_unavailable b_unavailable)
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: yes  health: no (a_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: no (writes_failed)  health: no (writes_failed)
+  | serve B: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: no (writes_failed)  health: no (writes_failed)
+  | serve B: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: yes  health: no (heartbeat_sources)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: no (writes_failed)  health: no (writes_failed)
+  | serve B: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve B: filer: no (local_unavailable)  health: no (b_unavailable)
+  | serve B: filer: no (writes_failed)  health: no (heartbeat_stale writes_failed)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: yes
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: no (a_unavailable)
+  | serve B: filer: yes  health: no (heartbeat_stale)
+  | serve B: filer: yes  health: no (a_unavailable)
+  | serve B: filer: yes  health: yes
+  | serve A with S3: serving checks of node a on 127.0.0.1 port 51569
+  | serve A with S3: filer: no (local_unavailable)  s3: no (local_unavailable)  health: no (a_unavailable b_unavailable)
+  | serve A with S3: filer: no (local_unavailable)  s3: no (local_unavailable)  health: no (a_unavailable)
+  | serve A with S3: filer: yes  s3: yes  health: yes
+  | serve A with S3: filer: yes  s3: no (s3_unavailable)  health: yes
+  | serve A with S3: filer: yes  s3: yes  health: yes
+  | container a: running, exit 0, started 2026-12-26T01:41:39.193920879Z
+  | container a: I1226 01:41:56.988626 volume_layout.go:417 Volume 7 becomes writable
+  | container a: I1226 01:41:56.988628 volume_layout.go:417 Volume 4 becomes writable
+  | container a: I1226 01:41:56.988633 master_grpc_server.go:204 master see new volume 2 from localhost:8080
+  | container a: I1226 01:41:56.988639 master_grpc_server.go:204 master see new volume 6 from localhost:8080
+  | container a: I1226 01:41:56.988643 master_grpc_server.go:204 master see new volume 5 from localhost:8080
+  | container a: I1226 01:41:56.988650 master_grpc_server.go:204 master see new volume 1 from localhost:8080
+  | container a: I1226 01:41:56.988652 master_grpc_server.go:204 master see new volume 3 from localhost:8080
+  | container a: I1226 01:41:56.988653 master_grpc_server.go:204 master see new volume 7 from localhost:8080
+  | container a: I1226 01:41:56.988655 master_grpc_server.go:204 master see new volume 4 from localhost:8080
+  | container a: I1226 01:41:57.171025 master_grpc_server.go:372 + client .master@localhost:9333
+  | container a: I1226 01:41:57.171379 masterclient.go:265 + master@localhost:9333 noticed .master localhost:9333
+  | container a: I1226 01:41:57.363452 s3.go:217 wait to connect to filer localhost:8888 grpc address localhost:18888
+  | container a: I1226 01:41:58.364116 s3.go:217 wait to connect to filer localhost:8888 grpc address localhost:18888
+  | container a: I1226 01:41:59.365108 s3.go:217 wait to connect to filer localhost:8888 grpc address localhost:18888
+  | container a: I1226 01:42:00.366783 s3.go:217 wait to connect to filer localhost:8888 grpc address localhost:18888
+  | container a: W1226 01:42:01.353288 filer_server.go:173 skipping default store dir in /data/filerldb2
+  | container a: I1226 01:42:01.353495 leveldb2_store.go:43 filer store leveldb2 dir: /data/filerldb2
+  | container a: I1226 01:42:01.353510 file_util.go:27 Folder /data/filerldb2 Permission: -rwxr-xr-x
+  | container a: I1226 01:42:01.354042 master_grpc_server.go:372 + client .filer@localhost:8888
+  | container a: I1226 01:42:01.354310 masterclient.go:265 + master@localhost:9333 noticed .filer localhost:8888
+  | container a: I1226 01:42:01.368072 s3.go:217 wait to connect to filer localhost:8888 grpc address localhost:18888
+  | container a: I1226 01:42:01.407996 filer.go:158 existing filer.store.id = -1696870418
+  | container a: I1226 01:42:01.408008 configuration.go:28 configured filer store to leveldb2
+  | container a: I1226 01:42:01.408438 master_client.go:20 the cluster has 1 filer
+  | container a: I1226 01:42:01.408451 filer.go:112 localhost:8888 aggregate from peers [localhost:8888]
+  | container a: I1226 01:42:01.449536 filer.go:317 Start Seaweed Filer 30GB 3.85 7d7e06681 at localhost:8888
+  | container a: I1226 01:42:01.449570 meta_aggregator.go:76 loopSubscribeToOneFiler read localhost:8888 start from 2026-12-26 01:41:01.408445395 +0000 UTC 1798249261408445395
+  | container a: I1226 01:42:01.450473 meta_aggregator.go:178 subscribing remote localhost:8888 meta change: 2026-12-26 01:41:01.408445395 +0000 UTC, clientId:889867525
+  | container a: I1226 01:42:01.451013 filer_grpc_server_sub_meta.go:314 + local listener filer:localhost:8888@[::1]:41208 clientId -889867525 clientEpoch 1
+  | container a: I1226 01:42:01.451028 filer_grpc_server_sub_meta.go:133  + filer:localhost:8888@[::1]:41208 local subscribe / from 2026-12-26 01:41:01.408445395 +0000 UTC clientId:-889867525
+  | container a: I1226 01:42:01.451039 filer_grpc_server_sub_meta.go:146 read on disk filer:localhost:8888@[::1]:41208 local subscribe / from 2026-12-26 01:41:01.408445395 +0000 UTC
+  | container a: I1226 01:42:01.451382 filer_grpc_server_sub_meta.go:165 read in memory filer:localhost:8888@[::1]:41208 local subscribe / from 2026-12-26 01:41:01.408445395 +0000 UTC
+  | container a: I1226 01:42:01.565587 filer_grpc_server_sub_meta.go:314 +  listener syncFrom_wd-accdd722d4b75d90063d0dd9-a:8888_To_localhost:8888@10.99.0.12:57686 clientId -1480577519 clientEpoch 14
+  | container a: I1226 01:42:01.565600 filer_grpc_server_sub_meta.go:43  syncFrom_wd-accdd722d4b75d90063d0dd9-a:8888_To_localhost:8888@10.99.0.12:57686 starts to subscribe / from 2026-12-26 01:41:07.875798367 +0000 UTC
+  | container a: I1226 01:42:02.368538 s3.go:213 S3 read filer buckets dir: /buckets
+  | container a: I1226 01:42:02.368564 s3.go:220 connected to filer localhost:8888 grpc address localhost:18888
+  | container a: I1226 01:42:02.369146 s3api_circuit_breaker.go:35 s3 circuit breaker not configured
+  | container a: I1226 01:42:02.370057 s3.go:369 Start Seaweed S3 API Server 30GB 3.85 7d7e06681 at http port 8333
+  | container a: I1226 01:42:02.370562 filer_grpc_server_sub_meta.go:314 +  listener s3@[::1]:39816 clientId 1781819926 clientEpoch 2
+  | container a: I1226 01:42:02.370575 filer_grpc_server_sub_meta.go:43  s3@[::1]:39816 starts to subscribe /etc/ from 2026-12-26 01:42:02.36858865 +0000 UTC
+  | container b: running, exit 0, started 2026-12-26T01:39:45.709977297Z
+  | container b: E1226 01:42:07.279647 volume_grpc_admin.go:58 assign volume volume_id:2286  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:07.279768 volume_growth.go:271 Failed to assign volume 2286 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.279788 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2286 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.480326 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:07.480586 volume_grpc_admin.go:58 assign volume volume_id:2287  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:07.480671 volume_growth.go:271 Failed to assign volume 2287 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.480682 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2287 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.581213 volume_layout.go:511 Volume 7 becomes crowded
+  | container b: I1226 01:42:07.581235 volume_layout.go:511 Volume 1349 becomes crowded
+  | container b: I1226 01:42:07.581238 volume_layout.go:511 Volume 1346 becomes crowded
+  | container b: I1226 01:42:07.581241 volume_layout.go:511 Volume 3 becomes crowded
+  | container b: I1226 01:42:07.581242 volume_layout.go:511 Volume 1 becomes crowded
+  | container b: I1226 01:42:07.680777 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:07.681019 volume_grpc_admin.go:58 assign volume volume_id:2288  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:07.681123 volume_growth.go:271 Failed to assign volume 2288 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.681138 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2288 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.881078 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:07.881350 volume_grpc_admin.go:58 assign volume volume_id:2289  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:07.881449 volume_growth.go:271 Failed to assign volume 2289 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:07.881460 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2289 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.081137 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:08.081394 volume_grpc_admin.go:58 assign volume volume_id:2290  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:08.081534 volume_growth.go:271 Failed to assign volume 2290 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.081551 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2290 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.281912 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:08.282248 volume_grpc_admin.go:58 assign volume volume_id:2291  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:08.282378 volume_growth.go:271 Failed to assign volume 2291 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.282396 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2291 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.482809 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:08.483128 volume_grpc_admin.go:58 assign volume volume_id:2292  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:08.483265 volume_growth.go:271 Failed to assign volume 2292 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.483277 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2292 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.619874 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:08.620195 volume_grpc_admin.go:58 assign volume volume_id:2293  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:08.620330 volume_growth.go:271 Failed to assign volume 2293 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.620384 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2293 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.683517 master_grpc_server_volume.go:141 volume grow &{Option:{"replication":{},"ttl":{"Count":0,"Unit":0},"preallocate":8388608} Count:0 Force:false Reason:grpc assign}
+  | container b: E1226 01:42:08.683834 volume_grpc_admin.go:58 assign volume volume_id:2294  preallocate:8388608  replication:"000": No more free space left
+  | container b: W1226 01:42:08.683938 volume_growth.go:271 Failed to assign volume 2294 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | container b: I1226 01:42:08.683946 volume_growth.go:118 create 7 volume, created 0: failed to assign volume 2294 on topo:DefaultDataCenter:DefaultRack:localhost:8080: rpc error: code = Unknown desc = No more free space left
+  | new writes, start end result: 1798248585737 1798248585740 a
+  | new writes, start end result: 1798248588975 1798248590978 timeout
+  | new writes, start end result: 1798248597187 1798248598939 closed
+  | new writes, start end result: 1798248598989 1798248600992 timeout
+  | new writes, start end result: 1798248603095 1798248603098 b
+  | new writes, start end result: 1798248646736 1798248646738 a
+  | new writes, start end result: 1798248708678 1798248710680 timeout
+  | new writes, start end result: 1798248714836 1798248715752 closed
+  | new writes, start end result: 1798248715802 1798248715805 b
+  | new writes, start end result: 1798248734213 1798248734213 nostats:ConnectionRefusedError
+  | new writes, start end result: 1798248734263 1798248734265 a
+  ok    every serve removed its own file when it stopped
+== result: 63 ok, 1 failed, parts skipped: none (831 s)
+
+== the examples and the documentation show the same text
+............
+----------------------------------------------------------------------
+Ran 12 tests in 0.006s
+
+OK
+Test run wd-5552b83390e6cca50eee340e
+weedduet routing: Docker version 28.0.4, build b8034c0, image docker.io/chrislusf/seaweedfs:3.85, 2026-12-26T01:42:16Z
+  weedduet  0.1.0
+  python    3.12.3
+  host      Ubuntu 24.04.5 LTS, Linux 7.0.0-1020-azure x86_64
+  runtime   Docker version 28.0.4, build b8034c0
+  engine    Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:44f6b5f27b1ac51becdf6ff85f314a54b04af46a48ab953fec7f5cc71f2351d1
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  platform  linux/amd64
+  seaweedfs version 30GB 3.85 7d7e06681 linux amd64
+== systemd: the user unit, without a node
+  | systemd 255 (255.4-1ubuntu8.19)
+  ok    systemd-analyze verify accepts the unit as shipped
+  ok    it refuses a copy that starts a missing program
+  | replaced: EnvironmentFile=CHECKOUT/.work/wd-5552b83390e6cca50eee340e/weedduet.env
+  | replaced: ExecStart=/usr/bin/python3 CHECKOUT/bin/weedduet serve --node a --listen 127.0.0.11:46371
+  ok    daemon-reload and enable --now
+  ok    without a node /filer is 503, 51 ms after the start
+  ok    it keeps running without a node
+  ok    killed with SIGKILL: it answers again 2243 ms after the kill
+  ok    stop: inactive, no failure recorded
+  | journal: Started wd-5552b83390e6cca50eee340e-serve.service - weedduet health checks for a load balancer.
+  | journal: serving checks of node a on 127.0.0.11 port 46371
+  | journal: filer: no (local_unavailable)  health: no (a_unavailable b_unavailable)
+  | journal: wd-5552b83390e6cca50eee340e-serve.service: Sent signal SIGKILL to main process 25085 (python3) on client request.
+  | journal: wd-5552b83390e6cca50eee340e-serve.service: Main process exited, code=killed, status=9/KILL
+  | journal: wd-5552b83390e6cca50eee340e-serve.service: Failed with result 'signal'.
+  | journal: wd-5552b83390e6cca50eee340e-serve.service: Scheduled restart job, restart counter is at 1.
+  | journal: Started wd-5552b83390e6cca50eee340e-serve.service - weedduet health checks for a load balancer.
+  | journal: serving checks of node a on 127.0.0.11 port 46371
+  | journal: filer: no (local_unavailable)  health: no (a_unavailable b_unavailable)
+  | journal: Stopping wd-5552b83390e6cca50eee340e-serve.service - weedduet health checks for a load balancer...
+  | journal: stopped
+  | journal: Stopped wd-5552b83390e6cca50eee340e-serve.service - weedduet health checks for a load balancer.
+== result: 7 ok, 0 failed, parts skipped: none (9 s)
