@@ -175,8 +175,9 @@ frontend filer
     default_backend filer_one
 
 # One active server. The table remembers it, so a server that returns gets no clients until the other one fails.
+# Every open connection can hold one place in the table. Keep its size above maxconn, or a move is not remembered.
 backend filer_one
-    stick-table type ip size 1 nopurge
+    stick-table type ip size 10k nopurge
     stick on dst
     option httpchk GET /filer
     http-check expect status 200
@@ -188,12 +189,16 @@ backend filer_one
 - **The filer has no login.** HAProxy passes everyone on who reaches its port.
   Run it on the application host, bound to loopback, and let the firewalls of the
   two servers admit only that host and the peer.
-- **Bind one address, not `*:8888`.** The table has one entry, and its key is the
-  address the client connected to. Clients of a second address would not be
-  remembered and would go back to `node_a` as soon as it answers.
+- **Bind one address, not `*:8888`.** The key of the table is the address the client
+  connected to, so each address has an active server of its own. Clients of two
+  addresses could write to different nodes.
+- **Keep the table larger than `maxconn`.** HAProxy takes a new place in the table for
+  every connection, also when the address is known. With `size 1 nopurge` there is no
+  place left after the first one, so a move is not remembered. In a test with HAProxy
+  2.8.30 the writes went back to `node_a` as soon as HAProxy called it up again.
 - Clients go to `node_a`. When it fails they go to `node_b` and **stay there**
   after `node_a` returns, because a node that has just returned may lack the newer
-  files. The one-entry table remembers the active server.
+  files. The table remembers the active server.
 - **Before you stop a node on purpose, stop its `serve`** and wait until the clients
   have moved. SeaweedFS keeps answering while it shuts down, and writes hang during
   that time. In one trial with a client that kept writing, `docker restart -t 30`

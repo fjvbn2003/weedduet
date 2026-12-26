@@ -170,8 +170,9 @@ frontend filer
     default_backend filer_one
 
 # One active server. The table remembers it, so a server that returns gets no clients until the other one fails.
+# Every open connection can hold one place in the table. Keep its size above maxconn, or a move is not remembered.
 backend filer_one
-    stick-table type ip size 1 nopurge
+    stick-table type ip size 10k nopurge
     stick on dst
     option httpchk GET /filer
     http-check expect status 200
@@ -183,12 +184,15 @@ backend filer_one
 - **파일러에는 로그인이 없습니다.** HAProxy는 자기 포트에 닿는 모든 요청을 그대로 넘깁니다.
   애플리케이션이 있는 장비에서 루프백 주소로 실행하고, 두 서버의 방화벽에서는 그 장비와 상대
   노드만 허용하세요.
-- **`*:8888`이 아니라 주소 하나에만 바인드하세요.** 테이블에는 항목이 하나뿐이고, 클라이언트가
-  접속한 주소가 그 항목의 키입니다. 두 번째 주소로 들어온 클라이언트는 기억되지 않아서, `node_a`가
-  다시 응답하면 곧바로 그쪽으로 돌아갑니다.
+- **`*:8888`이 아니라 주소 하나에만 바인드하세요.** 클라이언트가 접속한 주소가 테이블의 키이므로
+  활성 서버도 주소마다 따로 정해집니다. 주소가 둘이면 클라이언트가 서로 다른 노드에 쓸 수 있습니다.
+- **테이블 크기는 `maxconn`보다 크게 두세요.** HAProxy는 이미 아는 주소로 들어온 연결에도 테이블
+  자리를 하나씩 새로 잡습니다. `size 1 nopurge`로 두면 첫 항목이 들어간 뒤에는 남은 자리가 없어서
+  서버가 바뀐 것을 기록하지 못합니다. HAProxy 2.8.30으로 시험했을 때, HAProxy가 `node_a`를 다시 정상으로
+  판정하자마자 쓰기가 `node_a`로 돌아갔습니다.
 - 클라이언트는 `node_a`로 갑니다. `node_a`에 장애가 나면 `node_b`로 가고, `node_a`가 돌아온
-  뒤에도 **`node_b`에 남습니다.** 막 돌아온 노드에는 새 파일이 없을 수 있기 때문입니다. 항목이
-  하나뿐인 테이블이 현재 활성 서버를 기억합니다.
+  뒤에도 **`node_b`에 남습니다.** 막 돌아온 노드에는 새 파일이 없을 수 있기 때문입니다. 현재 활성
+  서버는 테이블이 기억합니다.
 - **노드를 일부러 멈출 때는 그 노드의 `serve`부터 멈추고** 클라이언트가 옮겨 갈 때까지
   기다리세요. SeaweedFS는 종료하는 동안에도 계속 응답하지만, 그동안 쓰기는 끝나지 않습니다.
   클라이언트가 계속 쓰는 상태로 한 번 시험했을 때 `docker restart -t 30`은 30초를 모두 썼고,

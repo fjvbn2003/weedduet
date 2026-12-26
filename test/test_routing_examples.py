@@ -70,6 +70,12 @@ class Replacements(unittest.TestCase):
                          ["    server node_a 192.0.2.11:8888", "    server node_b 192.0.2.12:8888 backup"])
         self.assertIn("stick on dst\n", text)
 
+    def test_the_table_has_room_for_every_connection(self):
+        """HAProxy takes a new place for each connection. In a full table a move is not remembered."""
+        text = example("haproxy.cfg")
+        size, unit = re.search(r"stick-table type ip size (\d+)(k?) nopurge\n", text).groups()
+        self.assertGreater(int(size) * (1024 if unit else 1), int(re.search(r"maxconn (\d+)", text).group(1)))
+
 
 class Judgement(unittest.TestCase):
     """What the clients of test/routing.sh saw decides over pass and fail."""

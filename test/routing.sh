@@ -147,8 +147,13 @@ haproxy_start() {
   $HAPROXY -db -f "$WORK/haproxy.cfg" -f "$WORK/stats.cfg" >> "$WORK/haproxy.log" 2>&1 & HAPROXY_PID=$!
 }
 logs() {
+  local side
   show_log "$WORK/haproxy.log" haproxy
   show_log "$WORK/serve-a.log" "serve A"; show_log "$WORK/serve-b.log" "serve B"; show_log "$WORK/serve-s3.log" "serve A with S3"
+  for side in a b; do
+    $CT inspect -f '{{.State.Status}}, exit {{.State.ExitCode}}, started {{.State.StartedAt}}' "$RIG-$side" 2>&1 | sed "s/^/  | container $side: /"
+    $CT logs --tail 40 "$RIG-$side" 2>&1 | cut -c1-300 | sed "s/^/  | container $side: /"
+  done
   [ ! -s "$WORK/clients.log" ] || awk '$3 != last { print; last = $3 }' "$WORK/clients.log" | tail -30 | sed 's/^/  | new writes, start end result: /'
 }
 
@@ -240,6 +245,8 @@ stop_a() {
   echo "  at that moment A had '$(get "$A" /routing/moved)' where B had '$(get "$B" /routing/moved)'"
   wait_eq "$A" /routing/moved v2 120 >/dev/null && ok "A had the newer file $(( $(ms) - t )) ms after it was offered again" || bad "A did not get the newer file"
   answers "/health: both say yes" /health both 60
+  # HAProxy calls A up again only after two more checks. Before that nothing could go back.
+  [ -z "$HAPROXY" ] || sleep 10
   only "A returned and no write went back to it" "$t0" b
 }
 
