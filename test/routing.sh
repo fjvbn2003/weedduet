@@ -82,7 +82,6 @@ serve_up() {
   JOBS="$JOBS $!"
   echo "$!" > "$WORK/serve-$1.pid"
 }
-node_stop() { $CT stop -t 30 "$RIG-$1-sync" >/dev/null && $CT stop -t 30 "$RIG-$1" >/dev/null; }
 node_start() { $CT start "$RIG-$1" >/dev/null && $CT start "$RIG-$1-sync" >/dev/null; }
 stored() { # how long ago A stored a file, as its `serve` knows it
   curl -s -m 3 "http://$ADDR_A:$HP/state" | python3 -c 'import json,sys; print(json.load(sys.stdin)["stored_seconds"])'

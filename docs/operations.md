@@ -36,6 +36,16 @@ pull worker's logs, then [read the files against a reviewed inventory](#compare-
 In one [controlled exercise](../test/results/partial-transfer.md), 28 files were missing while the
 heartbeats were fresh. Retain both copies and block writes until the discrepancy is explained.
 
+## After a link outage
+
+Keep both sites. Stop application writes and both pull workers before reconciling a closed directory. Preserve the logs and the client record. Do not replace a volume to fix a missing file.
+
+1. Check the peer address from each worker's network. If the worker uses a name, check resolution as well as the HTTP and gRPC ports. In [one Podman run](../test/results/partition-rejoin.md), A missed 19 files even though it could fetch later ones. Each missing path had a name lookup error.
+2. Use [full reads and an independent digest](#compare-against-a-reviewed-record). A successful probe today cannot verify a file accepted yesterday. If a deletion or overwrite is unexplained, stop.
+3. Check the [copy preview](#restore-only-missing-files). After any approved recovery, resume synchronization with writes still blocked. Check the same directory against the same record. An operator decides when to reopen writes.
+
+On a private network with reserved addresses, give `--peer` the other server's stable address. Confirm the address still belongs to that server. Never pin a transient container address. Changing the address does not backfill an earlier gap.
+
 ## Collect from a scheduler
 
 With [Duet Lab](https://github.com/fjvbn2003/duet-lab) checked out alongside this repository, run the following once a minute as the same operator. Use a private writable directory already configured in node_exporter and readable by the exporter.

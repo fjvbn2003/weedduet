@@ -1,9 +1,12 @@
 """The transfer drill must not authorize any unrelated difference or print raw logs."""
 
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 import partial_transfer as transfer
 from file_receipts import reviewed_digest
@@ -40,6 +43,28 @@ class Fixture(unittest.TestCase):
         self.assertTrue(transfer.matches(self.report, self.plan))
         self.assertIn("gap-sync", CONTAINERS)
         self.assertLess(CONTAINERS.index("gap-sync"), CONTAINERS.index("a"))
+
+    def test_the_picture_marks_the_paths_compared_in_the_recorded_run(self):
+        folder = Path(__file__).parent / "results"
+        data = json.loads((folder / "partition-rejoin.json").read_bytes())
+        self.assertEqual(data["client_tree_sha256"], reviewed_digest("t02"))
+        # The earlier public build had counts only.
+        self.assertIsNone(data["actions"]["warning_path_overlap"])
+        self.assertIsNone(data["actions"]["reason"])
+        actual = data["reproduction"]["named"]
+        missing = actual["a_get_404_for_b"]
+        self.assertEqual(missing, [28, *range(33, 51)])
+        self.assertEqual(missing, actual["a_distinct_b_ids_with_lookup_failure"])
+        self.assertEqual(100 - len(missing), actual["files_a"])
+        self.assertEqual(100, actual["files_b"])
+        root = ElementTree.parse(folder / "partition-rejoin.svg").getroot()
+        marked = [el for el in root.iter() if el.get("id", "").startswith("b-")]
+        self.assertEqual([el.get("id") for el in marked], [f"b-{i}" for i in range(1, 51)])
+        for i, cell in enumerate(marked, 1):
+            code = 404 if i in missing else 200
+            self.assertEqual(cell.find("{*}title").text, f"b-{i}.txt · HTTP {code}")
+            self.assertEqual(cell.find("{*}text").text, str(i))
+            self.assertEqual(cell.find("{*}path") is not None, i in missing)
 
     def test_the_count_alone_cannot_authorize_a_copy(self):
         for key, value in (
@@ -87,6 +112,77 @@ class Fixture(unittest.TestCase):
         self.assertEqual(run.returncode, 0)
         self.assertEqual(run.stdout, "4\n")
         self.assertFalse(run.stderr)
+
+    def test_split_requires_each_original_half_on_its_own_site(self):
+        a = sorted(f"/t02/a-{n}.txt" for n in range(1, 51))
+        b = sorted(f"/t02/b-{n}.txt" for n in range(1, 51))
+        cut = dict(self.report, files_a=50, files_b=50, only_a=a, only_b=b)
+        self.assertTrue(transfer.split(cut))
+        for bad in (
+            dict(cut, only_a=b, only_b=a),
+            dict(cut, only_b=b[1:] + b[:1]),
+            dict(cut, only_a=a[:-1] + a[:1]),
+            dict(cut, files_a=50.0),
+            dict(cut, unreadable_b=[b[0]]),
+            dict(cut, files_b=51),
+            self.report, {}, None,
+        ):
+            self.assertFalse(transfer.split(bad))
+
+    def test_warning_correlation_compares_paths_in_each_pull_direction(self):
+        # Equal counts can still refer to disjoint files.
+        lines = self.warnings[:2] + [self.warnings[1]] + [self.warnings[0].replace("b-23", "a-5")]
+        report = dict(self.report, files_a=98, files_b=99, only_b=self.paths[2:4], only_a=["/t02/a-5.txt"])
+        self.assertEqual(transfer.correlation(lines, report, "a"), (3, 2, 0, 0))
+        self.assertEqual(transfer.correlation(lines, report, "b"), (3, 1, 1, 0))
+        self.assertEqual(transfer.correlation(self.warnings, self.report, "a"), (28, 28, 28, 0))
+        self.assertEqual(transfer.correlation([], self.report, "a"), (0, 28, 0, 0))
+
+    def test_lookup_errors_must_refer_to_missing_files_and_count_each_path_once(self):
+        suffix = ": dial tcp: lookup private-host on 10.99.0.1:53: no such host"
+        extra = self.warnings[0].replace("b-23", "a-20")
+        lines = [
+            self.warnings[0] + suffix,
+            self.warnings[0] + suffix,
+            self.warnings[1] + ": connection refused",
+            self.warnings[2] + ": no such host",
+            extra + suffix,
+            extra.replace("a-20", "a-99") + suffix,
+        ]
+        self.assertEqual(transfer.correlation(lines, self.report, "a"), (4, 28, 3, 1))
+        self.assertEqual(transfer.correlation(lines, self.report, "b"), (4, 0, 0, 0))
+
+    def test_missing_evidence_does_not_claim_an_overlap(self):
+        for report in (None, {}, {"error": "cannot_compare"}, dict(self.report, only_b=["private"]),
+                       dict(self.report, only_b=self.paths * 2), dict(self.report, only_a=""),
+                       dict(self.report, files_b=0), dict(self.report, content_differs=[self.paths[1]]),
+                       dict(self.report, files_a=72.0), dict(self.report, only_b=None)):
+            with self.subTest(report=report):
+                self.assertEqual(transfer.correlation(self.warnings, report, "a"), (28, None, None, None))
+
+    def test_bounded_diagnosis_never_echoes_the_server_or_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "result.json"
+            for data, expected in (
+                (json.dumps(self.report), "28, missing=28, also_warned=28, missing_with_lookup_failure=0"),
+                ('{"only_b":["secret"]}', "28, comparison unavailable"),
+                ("not JSON secret", "28, comparison unavailable"),
+                (None, "28, comparison unavailable"),
+            ):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_text(data)
+                result = subprocess.run(
+                    [sys.executable, str(Path(transfer.__file__)), "diagnose", "a", str(path)],
+                    input="\n".join(self.warnings + ["raw secret"]),
+                    text=True,
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertFalse(result.stderr)
 
     def test_privacy_preserving_warning_counts(self):
         other = (

@@ -7,6 +7,13 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- The partition test now uses the two reserved link addresses from the test
+  network. `make partition-names` exercises dynamic DNS with the same checks.
+  A [19-file gap](test/results/partition-rejoin.md) shows why successful
+  later writes can miss an earlier transfer failure. The CLI still uses the
+  address or name supplied by the operator.
+- Check the server exit after a planned test stop. Do not start a simulated
+  disk loss if shutdown or removal cannot be confirmed.
 - Added `serve`, HTTP health checks for load balancers. `/filer` is 200 while the
   local filer answers and the node has stored a file lately, `/s3` also asks the
   local S3 gateway, `/health` runs the checks of `check`, and `/state` shows all

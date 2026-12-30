@@ -82,24 +82,35 @@ verify_fixture() {
   local name=$1 count=$2 seconds=$3 digest output start
   digest=$(python3 test/file_receipts.py "$name") || return 1
   start=$(ms)
-  if output=$($W verify --path "/$name" --min-files "$count" --read-data --summary \
+  local format=--summary
+  # Keep the paths from the failing read. A second read can already differ.
+  [[ $name != t02 ]] || format=--json
+  if output=$($W verify --path "/$name" --min-files "$count" --read-data "$format" \
       --wait "$seconds" --expect-sha256 "$digest" 2>&1); then
     ok "$name both copies match $count independent client receipts ($(( $(ms) - start )) ms including full reads)"
   else
-    bad "$name did not match the client record: $output"
     if [[ $name == t02 ]]; then
+      bad "t02 did not match the client record"
+      local report="$WORK/t02.json"
+      if ! printf '%s\n' "$output" >"$report"; then
+        echo "  Cannot save the failed comparison"
+        return 1
+      fi
+      python3 test/partial_transfer.py summary "$report"
       # Raw server logs can contain object names. Only count the known test paths.
       local side warnings
       for side in a b; do
         if warnings=$(set -o pipefail; "$CT" logs --tail 1500 "$RIG-$side-sync" 2>&1 |
-            python3 test/partial_transfer.py diagnose); then
+            python3 test/partial_transfer.py diagnose "$side" "$report"); then
           echo "  $side-sync distinct t02 paths with recent chunk warnings = $warnings"
         else
           echo "  $side-sync warning count unavailable"
         fi
       done
       echo "  Keep the failure. See test/results/partial-transfer.md for a separate drill."
+      return 1
     fi
+    bad "$name did not match the client record: $output"
     $W verify --path "/$name" --limit 10 || return 1
     return 1
   fi
@@ -114,7 +125,13 @@ t02() { echo "== t02 partition, different files on each side"
   done
   [ "$(get $A /t02/a-50.txt)" = a50 ] && [ "$(get $B /t02/b-50.txt)" = b50 ] && ok "both sides accepted 50 writes while cut off" || bad "writes during partition"
   $W status --timeout 3 >/dev/null 2>&1; [ $? = 1 ] && ok "status says DEGRADED during the partition" || bad "status during partition"
-  $W verify >/dev/null 2>&1; [ $? = 1 ] && ok "verify reports the differences during the partition" || bad "verify during partition"
+  local rc=0
+  $W verify --path /t02 --read-data --json >"$TMP/cut.json" || rc=$?
+  if [ "$rc" = 1 ] && python3 test/partial_transfer.py split "$TMP/cut.json"; then
+    ok "verify found the original 50 paths on each side while disconnected"
+  else
+    bad "the partition did not leave the expected halves"
+  fi
   heal || return 1
   verify_fixture t02 100 120
 }
@@ -146,7 +163,7 @@ t03() { echo "== t03 partition, both sides change the same paths"
   printf '%s' A-updated >"$TMP/f4"
   for i in 3 4 5; do put $A $p/f$i.txt base$i >/dev/null; done
   wait_eq $B $p/f5.txt base5 >/dev/null || bad "setup"
-  partition
+  partition || return 1
   put $A $p/f1.txt A-early >/dev/null
   put $A $p/f4.txt A-updated >/dev/null
   del $A $p/f3.txt >/dev/null; del $A $p/f5.txt >/dev/null
@@ -160,7 +177,8 @@ t03() { echo "== t03 partition, both sides change the same paths"
   put $B $p/f3.txt B-updated >/dev/null
   del $B $p/f4.txt >/dev/null; del $B $p/f5.txt >/dev/null
   put $B $p/x/y.txt "B-inside-dir" >/dev/null
-  heal; wait_sync; sleep 8
+  heal && wait_sync || return 1
+  sleep 8
   echo "  f1  written on A, then 2 s later on B         -> $(show $p/f1.txt)"
   echo "  tie written on both in the same second ($ma / $mb) -> $(show $p/tie.txt)"
   echo "  f3  deleted on A, then updated on B           -> $(show $p/f3.txt)"
@@ -193,7 +211,7 @@ t03() { echo "== t03 partition, both sides change the same paths"
 }
 
 t04() { echo "== t04 node B down, A keeps working, B comes back"
-  $CT stop -t 30 ${RIG}-b-sync >/dev/null; $CT stop -t 30 ${RIG}-b >/dev/null
+  node_stop b || { bad "clean stop of B"; return 1; }
   local i t0; t0=$(ms)
   for i in $(seq 200); do put $A /t04/f-$i.txt "v$i" >/dev/null; done
   for i in $(seq 1 20); do del $A /t04/f-$i.txt >/dev/null; done
@@ -207,7 +225,7 @@ r = json.load(sys.stdin)
 sys.exit(0 if not r["healthy"] and "b_unavailable" in r["reasons"] else 1)'; then
     ok "check reports b_unavailable"
   else bad "expected b_unavailable: $degraded (rc=$check_rc)"; fi
-  $CT start ${RIG}-b >/dev/null; $CT start ${RIG}-b-sync >/dev/null; wait_http $B || return 1
+  "$CT" start "$RIG-b" >/dev/null && "$CT" start "$RIG-b-sync" >/dev/null && wait_http "$B" || return 1
   verify_fixture t04 180 180
 }
 
@@ -228,13 +246,18 @@ t06() { echo "== t06 node B loses its disk and starts empty"
   saved=$(echo "$before" | python3 -c 'import json,sys;print(json.load(sys.stdin)["tree_sha256"])') || return 1
   # the real `weedduet down`: both containers go, the sync container's anonymous volume goes, the data stays
   anon=$($CT inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' ${RIG}-b-sync)
-  $W down --name ${RIG}-b --data ${RIG}-b-data >/dev/null
+  $W down --name "$RIG-b" --data "$RIG-b-data" >/dev/null ||
+    { bad "refusing disk-loss simulation after a failed stop"; return 1; }
   if ! $CT container inspect ${RIG}-b >/dev/null 2>&1 && ! $CT container inspect ${RIG}-b-sync >/dev/null 2>&1 \
      && [ -n "$anon" ] && ! $CT volume inspect "$anon" >/dev/null 2>&1 && $CT volume inspect ${RIG}-b-data >/dev/null 2>&1
   then ok "down removed both containers and the sync container's anonymous volume, and kept the data volume"
-  else bad "down: containers $($CT ps -a --format '{{.Names}}' | grep -c "^${RIG}-b") left, anonymous volume '$anon', data volume $($CT volume inspect ${RIG}-b-data >/dev/null 2>&1 && echo kept || echo gone)"; fi
-  $CT volume rm ${RIG}-b-data >/dev/null
-  node_up b; local t0; t0=$(ms); wait_http $B
+  else
+    bad "refusing disk-loss simulation without confirmed removal and a retained data volume"
+    return 1
+  fi
+  "$CT" volume rm "$RIG-b-data" >/dev/null || { bad "remove the test volume"; return 1; }
+  node_up b || return 1
+  local t0; t0=$(ms); wait_http "$B" || return 1
   if $W verify --wait 300 --min-files "$n" --read-data --expect-sha256 "$saved" >/dev/null 2>&1; then ok "empty B refilled with $n files and is identical $(( $(ms) - t0 )) ms after it started"; else bad "refill: $($W verify | tail -1)"; fi
   put $B /t06/after.txt from-new-b >/dev/null
   local t; t=$(wait_eq $A /t06/after.txt from-new-b 60) && ok "a write on the rebuilt B reaches A, ${t} ms" || bad "rebuilt B -> A"
@@ -255,7 +278,8 @@ t08() { echo "== t08 node B run by systemd (Podman Quadlet)"
   systemctl --user show-environment >/dev/null 2>&1 ||
     { skip_scenario "no systemd user session"; return 0; }
   local t
-  ct_rm 30 ${RIG}-b-sync ${RIG}-b >/dev/null
+  $W down --name "$RIG-b" --data "$RIG-b-data" >/dev/null ||
+    { bad "stop B before switching to Quadlet"; return 1; }
   # shellcheck disable=SC2046
   $W quadlet $(node_opts b) --out "$WORK/quadlet" >/dev/null || { bad "generate Quadlet"; return 1; }
   python3 test/sandbox.py link "$WORK" "$$" "$RIG-b" "$RIG-b-sync" || { bad "link test units"; exit 1; }
@@ -396,7 +420,7 @@ t10() { echo "== t10 S3 credentials and one bucket writer"
   check "compare all three filer payloads" $W verify --path /buckets/orders --read-data --max-bytes 1000000 --wait 60
 }
 
-echo "weedduet scenarios: $($CT --version), image $IMG, $(date -u +%FT%TZ)"
+echo "weedduet scenarios: $($CT --version), image $IMG, peers ${PEERS:-unknown}, $(date -u +%FT%TZ)"
 # what exactly was tested: tool, runtime, host, image id and digest, the SeaweedFS inside the image
 $W version | sed 's/^/  /'
 rig_up || { echo "rig failed"; exit 2; }

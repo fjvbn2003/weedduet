@@ -40,6 +40,9 @@ On this version, a failed [chunk copy](https://github.com/seaweedfs/seaweedfs/bl
 
 In a **separate** partition test, each side accepted 50 distinct files. After a 120-second wait A held 72 and B held all 100. The check before simulating disk loss refused to discard B. The original cause remains unknown. If `t02` fails again, it reports counts of distinct fixture paths with recent chunk warnings. Log rotation can remove evidence. Zero warnings cannot prove delivery.
 
+In a [later DNS test](partition-rejoin.md), a full path comparison tied 19 missing files to 19 failed lookups.
+That finding applies to the later run only.
+
 ## When this happens outside the lab
 
 1. Stop application writes and both sync processes. Preserve both sites, independent receipts and logs. A missing entry may be an intentional deletion.
@@ -73,6 +76,8 @@ SeaweedFS 3.85에서 확인용 파일은 양쪽에 도착했지만 앞서 성공
 마지막 세 단계는 복구 연습에서만 실행합니다. 방화벽이나 호스트 네트워크 설정은 변경하지 않습니다. 임시 프로세스에서 같은 시험 서버의 gRPC 포트는 그대로 사용하고 본문을 가져올 HTTP 포트만 사용하지 않는 값으로 바꿉니다. 3.85에서는 복사 오류를 기록한 뒤 다음 변경으로 넘어갈 수 있습니다. 28개 경로 각각의 경고와 그 뒤 두 번의 진행 기록을 확인하지 못하면 시험은 실패합니다.
 
 **별개의 단절 시험**에서도 각자 50건을 받은 뒤 회선을 복구하고 120초를 기다렸지만 A에 72건, B에 100건이 남았습니다. B의 디스크를 초기화하는 단계는 중단됐습니다. 처음 단절 시험의 원인은 확정하지 못했습니다. `t02`가 다시 실패하면 동기화 프로세스의 최근 로그에서 본문 복사 경고가 나온 시험 경로 수를 출력합니다. 로그 보존 기간이 짧을 수 있으므로 경고가 없어도 장부를 확인하세요.
+
+[이후의 이름 조회 시험](partition-rejoin.md#한국어)에서는 누락된 19개 경로에서 모두 이름 조회 오류를 확인했습니다. 이 결과로 앞선 시험의 원인까지 알 수는 없습니다.
 
 ### 실제 장애에서 확인할 사항
 

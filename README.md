@@ -123,6 +123,9 @@ A held 72 files and B held all 100. Use `make partial` on an isolated test host
 to see the 28 proposed copies. `make partial-restore` rehearses the recovery
 on a fresh pair. Both commands write only synthetic fixtures on new test sites.
 
+**File 29 arrived but file 28 did not.** We [checked all 50 files from B](test/results/partition-rejoin.md).
+A returned 404 for number 28 and numbers 33–50. All 19 paths had a name lookup error in A's sync log.
+
 ## Tested with
 
 **Why did the error code change?** The replay near the top
@@ -213,6 +216,9 @@ the SeaweedFS image. By default, the filer binds to loopback and S3 is
 off. Substitute the addresses on your encrypted, private link below.
 Allow only the peer through each firewall on TCP 8888 and 18888. Prepare
 a data directory writable by the service account on each host.
+
+Give `--peer` the other host's reserved private address. A container IP that changes after a restart is unsuitable.
+If you use a name, test it from both workers during reconnection and [recheck earlier files](docs/operations.md#after-a-link-outage).
 
 ```sh
 # on node-a
@@ -382,10 +388,11 @@ deletion or a conflict. The listing alone cannot tell you which.
 
 ## Failure scenarios
 
-`test/scenarios.sh`, nine scenarios. Each column is two runs and gives both
-values where they differ. Full output:
-[test/results/](test/results/); hosts and caveats:
-[docs/scenarios.md](docs/scenarios.md).
+For the current partition test, run `test/scenarios.sh t01 t02` with fixed link addresses or
+`make partition-names` with DNS. [Both require all 100 files](test/results/partition-rejoin.md).
+
+These are nine scenarios from two earlier runs per host. [Logs](test/results/) and [host details](docs/scenarios.md)
+describe the versions used then.
 
 | Scenario | x86_64, Podman 5.8.2 | arm64, Docker 29.7.2 |
 |---|---|---|
@@ -429,10 +436,9 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
   longer stop, [start the sync container again](docs/operations.md#when-the-server-container-restarts).
 - **The filer is unauthenticated.** See [SECURITY.md](SECURITY.md) before
   exposing any port.
-- With Podman, `weed server` did not stop within 30 s of SIGTERM in these
-  tests; the runtime then killed it. (With Docker an idle node stopped by
-  itself after 10.2 s the one time it was timed.) No data was lost in the
-  scenarios, but allow for it in stop timeouts.
+- Older tests sometimes killed `weed server` after 30 seconds. The current
+  [stop procedure](docs/operations.md#did-seaweedfs-finish-shutting-down)
+  allows 60 seconds and checks the server exit. Regenerate old units to pick up that change.
 
 ## Related
 

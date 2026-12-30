@@ -14,6 +14,11 @@ LINK_SUBNET=10.99.0.0/24
 IP_A=10.99.0.11
 IP_B=10.99.0.12
 SYNC_EXTRA=${WEEDDUET_SYNC_EXTRA:-}
+PEERS=${WEEDDUET_TEST_PEERS-address}
+case "$PEERS" in
+  address|dns) ;;
+  *) echo "WEEDDUET_TEST_PEERS must be address or dns" >&2; exit 2 ;;
+esac
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # A fresh name and a private child directory are allocated even if KEEP=1.
 WORK=$(python3 "$ROOT/test/sandbox.py" new "$CT" "$$") || exit 2
@@ -53,6 +58,25 @@ ct_rm() {
   return $rc
 }
 
+# A successful runtime stop can still mean that the server was killed.
+# Use the same 60 seconds as weedduet down, then check the server itself.
+stop_server() {
+  local server="$RIG-$1" state
+  if ! "$CT" stop -t 60 "$server" >/dev/null ||
+     ! state=$("$CT" inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$server"); then
+    echo "Cannot confirm the stop of $server" >&2
+    return 1
+  fi
+  case "$state" in
+    "exited 0 false"|"stopped 0 false") return 0 ;;
+    *) echo "Unclean stop of $server. Inspect the runtime state before continuing." >&2; return 1 ;;
+  esac
+}
+
+node_stop() {
+  "$CT" stop -t 30 "$RIG-$1-sync" >/dev/null && stop_server "$1"
+}
+
 # now_ns: nanoseconds since the epoch. `date +%s%N` where date knows %N (GNU date;
 # the date of macOS 26.5 does too). A date that does not know it prints something
 # that is not a number: then perl (Time::HiRes), then python3. Decided once, here.
@@ -83,10 +107,16 @@ export WEEDDUET_A_URL=$A WEEDDUET_B_URL=$B WEEDDUET_RUNTIME=$CT WEEDDUET_IMAGE=$
 
 node_opts() { # the options that describe node a|b on the rig
   local n=$1 port ip peer link
-  if [ "$n" = a ]; then port=$PA ip=$IP_A peer=b; else port=$PB ip=$IP_B peer=a; fi
+  if [ "$n" = a ]; then
+    port=$PA ip=$IP_A peer=$IP_B
+    [ "$PEERS" != dns ] || peer="$RIG-b"
+  else
+    port=$PB ip=$IP_B peer=$IP_A
+    [ "$PEERS" != dns ] || peer="$RIG-a"
+  fi
   # podman and docker spell "this network, this address" differently
   if [ "$CT" = docker ]; then link="name=${RIG}-link,ip=$ip"; else link="${RIG}-link:ip=$ip"; fi
-  echo "--name ${RIG}-$n --node-id $n --peer ${RIG}-$peer --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:8888 --volume-max 30 --volume-size-limit-mb 64 $SYNC_EXTRA"
+  echo "--name ${RIG}-$n --node-id $n --peer $peer --data ${RIG}-$n-data --network ${RIG}-lan-$n --network $link --publish 127.0.0.1:$port:8888 --volume-max 30 --volume-size-limit-mb 64 $SYNC_EXTRA"
 }
 # shellcheck disable=SC2046
 node_up() { local side=$1; shift; $W up $(node_opts "$side") "$@" >/dev/null; }   # the real `weedduet up`
@@ -100,6 +130,17 @@ setup_networks() {
     $CT network create --internal --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
   else
     $CT network create --subnet $LINK_SUBNET ${RIG}-link >/dev/null || return 1
+    if [ "$PEERS" = dns ]; then
+      # One resolver for the pair. A LAN resolver cannot see the other site.
+      local dns
+      if ! dns=$($CT network inspect --format '{{.DNSEnabled}}' "$RIG-link") || [ "$dns" != true ]; then
+        echo "Cannot confirm Podman DNS on the test link. See test/results/partition-rejoin.md." >&2
+        return 1
+      fi
+      $CT network create --disable-dns ${RIG}-lan-a >/dev/null || return 1
+      $CT network create --disable-dns ${RIG}-lan-b >/dev/null || return 1
+      return 0
+    fi
   fi
   $CT network create ${RIG}-lan-a >/dev/null || return 1
   $CT network create ${RIG}-lan-b >/dev/null || return 1

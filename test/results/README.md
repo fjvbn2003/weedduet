@@ -2,6 +2,9 @@
 
 [Two-guest trial](operations.md) · [Machine-readable evidence](two-guest.json)
 
+[After reconnection](partition-rejoin.md) compares the [recorded 19-file gap](partition-rejoin.json)
+with a separate public CI failure. The two runs have different evidence.
+
 The complete output of the `test/scenarios.sh` runs behind the numbers in the
 README and in `docs/scenarios.md`.
 

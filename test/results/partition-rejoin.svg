@@ -1,0 +1,268 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 428 370" width="642" height="555" role="img" aria-labelledby="title desc">
+  <title id="title">Reading B's 50 files from A, 120 seconds after reconnection</title>
+  <desc id="desc">A returned HTTP 404 for file 28 and files 33 through 50. All 50 were readable from B.</desc>
+  <rect x="1" y="1" width="426" height="368" rx="12" fill="#fff" stroke="#CBD5DE"/>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" fill="#132f43">
+    <text x="22" y="35" font-size="17" font-weight="700">GET /t02/b-{n}.txt</text>
+    <text x="406" y="35" font-size="16" text-anchor="end">+120 s</text>
+    <path d="M22 52H406" stroke="#B8C6D0"/>
+    <text x="22" y="81" font-size="21" font-weight="700">B → A</text>
+    <text x="406" y="81" text-anchor="end" font-size="18">31 / 50</text>
+    <g text-anchor="middle" font-weight="700" font-size="18">
+      <g id="b-1" transform="translate(21 102)">
+        <title>b-1.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">1</text>
+      </g>
+      <g id="b-2" transform="translate(60 102)">
+        <title>b-2.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">2</text>
+      </g>
+      <g id="b-3" transform="translate(99 102)">
+        <title>b-3.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">3</text>
+      </g>
+      <g id="b-4" transform="translate(138 102)">
+        <title>b-4.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">4</text>
+      </g>
+      <g id="b-5" transform="translate(177 102)">
+        <title>b-5.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">5</text>
+      </g>
+      <g id="b-6" transform="translate(216 102)">
+        <title>b-6.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">6</text>
+      </g>
+      <g id="b-7" transform="translate(255 102)">
+        <title>b-7.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">7</text>
+      </g>
+      <g id="b-8" transform="translate(294 102)">
+        <title>b-8.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">8</text>
+      </g>
+      <g id="b-9" transform="translate(333 102)">
+        <title>b-9.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">9</text>
+      </g>
+      <g id="b-10" transform="translate(372 102)">
+        <title>b-10.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">10</text>
+      </g>
+      <g id="b-11" transform="translate(21 141)">
+        <title>b-11.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">11</text>
+      </g>
+      <g id="b-12" transform="translate(60 141)">
+        <title>b-12.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">12</text>
+      </g>
+      <g id="b-13" transform="translate(99 141)">
+        <title>b-13.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">13</text>
+      </g>
+      <g id="b-14" transform="translate(138 141)">
+        <title>b-14.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">14</text>
+      </g>
+      <g id="b-15" transform="translate(177 141)">
+        <title>b-15.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">15</text>
+      </g>
+      <g id="b-16" transform="translate(216 141)">
+        <title>b-16.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">16</text>
+      </g>
+      <g id="b-17" transform="translate(255 141)">
+        <title>b-17.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">17</text>
+      </g>
+      <g id="b-18" transform="translate(294 141)">
+        <title>b-18.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">18</text>
+      </g>
+      <g id="b-19" transform="translate(333 141)">
+        <title>b-19.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">19</text>
+      </g>
+      <g id="b-20" transform="translate(372 141)">
+        <title>b-20.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">20</text>
+      </g>
+      <g id="b-21" transform="translate(21 180)">
+        <title>b-21.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">21</text>
+      </g>
+      <g id="b-22" transform="translate(60 180)">
+        <title>b-22.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">22</text>
+      </g>
+      <g id="b-23" transform="translate(99 180)">
+        <title>b-23.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">23</text>
+      </g>
+      <g id="b-24" transform="translate(138 180)">
+        <title>b-24.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">24</text>
+      </g>
+      <g id="b-25" transform="translate(177 180)">
+        <title>b-25.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">25</text>
+      </g>
+      <g id="b-26" transform="translate(216 180)">
+        <title>b-26.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">26</text>
+      </g>
+      <g id="b-27" transform="translate(255 180)">
+        <title>b-27.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">27</text>
+      </g>
+      <g id="b-28" transform="translate(294 180)">
+        <title>b-28.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">28</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-29" transform="translate(333 180)">
+        <title>b-29.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">29</text>
+      </g>
+      <g id="b-30" transform="translate(372 180)">
+        <title>b-30.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">30</text>
+      </g>
+      <g id="b-31" transform="translate(21 219)">
+        <title>b-31.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">31</text>
+      </g>
+      <g id="b-32" transform="translate(60 219)">
+        <title>b-32.txt · HTTP 200</title>
+        <rect width="35" height="34" rx="4" fill="#E4F3EF"/>
+        <text x="17.5" y="23" fill="#135453">32</text>
+      </g>
+      <g id="b-33" transform="translate(99 219)">
+        <title>b-33.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">33</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-34" transform="translate(138 219)">
+        <title>b-34.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">34</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-35" transform="translate(177 219)">
+        <title>b-35.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">35</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-36" transform="translate(216 219)">
+        <title>b-36.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">36</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-37" transform="translate(255 219)">
+        <title>b-37.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">37</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-38" transform="translate(294 219)">
+        <title>b-38.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">38</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-39" transform="translate(333 219)">
+        <title>b-39.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">39</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-40" transform="translate(372 219)">
+        <title>b-40.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">40</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-41" transform="translate(21 258)">
+        <title>b-41.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">41</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-42" transform="translate(60 258)">
+        <title>b-42.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">42</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-43" transform="translate(99 258)">
+        <title>b-43.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">43</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-44" transform="translate(138 258)">
+        <title>b-44.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">44</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-45" transform="translate(177 258)">
+        <title>b-45.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">45</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-46" transform="translate(216 258)">
+        <title>b-46.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">46</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-47" transform="translate(255 258)">
+        <title>b-47.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">47</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-48" transform="translate(294 258)">
+        <title>b-48.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">48</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-49" transform="translate(333 258)">
+        <title>b-49.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">49</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+      <g id="b-50" transform="translate(372 258)">
+        <title>b-50.txt · HTTP 404</title>
+        <rect width="35" height="34" rx="4" fill="#FFF1EB" stroke="#bd593f" stroke-width="1.4"/>
+        <text x="17.5" y="23" fill="#9C3423">50</text><path d="M10 28H25" stroke="#9C3423" stroke-width="2.5"/>
+      </g>
+    </g>
+    <path d="M22 311H406" stroke="#B8C6D0"/>
+    <text x="22" y="345" font-size="17" font-weight="700" fill="#135453">HTTP 200 × 31</text>
+    <text x="406" y="345" text-anchor="end" font-size="17" font-weight="700" fill="#9C3423">HTTP 404 × 19</text>
+    <path d="M273 350H406" stroke="#9C3423" stroke-width="2.5"/>
+  </g>
+</svg>

@@ -68,6 +68,94 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(self.call("bash", "test/scenarios.sh", "t01").returncode, 78)
         self.assertEqual(self.log.read_text(), "")
 
+    def test_address_peers_match_the_reserved_link_even_when_dns_is_unavailable(self):
+        # Mirrors the static private network in the two-host quick start.
+        for runtime in ("docker", "podman"):
+            self.log.write_text("")
+            run = self.call(
+                "bash", "-uc", '. test/lib.sh; setup_networks && node_opts a && node_opts b',
+                WEEDDUET_RUNTIME=runtime,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertNotIn("network inspect", self.log.read_text())
+            a, b = run.stdout.splitlines()[:2]
+            self.assertIn("--peer 10.99.0.12 ", a)
+            self.assertIn("ip=10.99.0.11 ", a)
+            self.assertIn("--peer 10.99.0.11 ", b)
+            self.assertIn("ip=10.99.0.12 ", b)
+        self.preserved()
+
+    def test_name_exercise_has_one_resolver_for_the_link_and_cannot_choose_a_third_endpoint(self):
+        podman = self.root / "podman"
+        podman.write_text(
+            '#!/bin/sh\necho "$*" >> "$LOG"\n'
+            'if [ "$1 $2" = "network inspect" ]; then echo true; fi\n'
+        )
+        run = self.call(
+            "bash", "-uc", '. test/lib.sh; setup_networks && node_opts a && node_opts b',
+            WEEDDUET_RUNTIME="podman", WEEDDUET_TEST_PEERS="dns",
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(len(run.stdout.splitlines()), 2)
+        for line, peer in zip(run.stdout.splitlines(), ("b", "a")):
+            self.assertRegex(line, rf"--peer wd-[0-9a-f]{{24}}-{peer} ")
+        self.assertEqual(self.log.read_text().count("--disable-dns"), 2)
+        self.log.write_text("")
+        run = self.call("bash", "-uc", ". test/lib.sh; setup_networks", WEEDDUET_TEST_PEERS="outside")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(self.log.read_text(), "")
+        self.preserved()
+
+    def test_link_requires_dns_on_podman_before_starting_a_server(self):
+        podman = self.root / "podman"
+        podman.write_text(
+            '#!/bin/sh\necho "$*" >> "$LOG"\n'
+            'if [ "$1 $2" = "network inspect" ]; then echo "$DNS"; exit "$RC"; fi\n'
+        )
+        for value, rc, ok in (("true", 0, True), ("false", 0, False), ("", 0, False), ("true", 1, False)):
+            with self.subTest(value=value, rc=rc):
+                self.log.write_text("")
+                result = self.call(
+                    "bash", "-uc", ". test/lib.sh; setup_networks", WEEDDUET_RUNTIME="podman",
+                    WEEDDUET_TEST_PEERS="dns", DNS=value, RC=str(rc)
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertIn("network inspect", self.log.read_text())
+                if not ok:
+                    self.assertIn("DNS", result.stderr)
+                    self.assertNotIn("lan-a", self.log.read_text())
+        self.log.write_text("")
+        self.assertEqual(self.call("bash", "-uc", ". test/lib.sh; setup_networks").returncode, 0)
+        self.assertNotIn("network inspect", self.log.read_text())
+        self.preserved()
+
+    def test_planned_stop_checks_the_server_exit_and_keeps_the_full_grace_period(self):
+        fake = (
+            '#!/bin/sh\necho "$*" >> "$LOG"\n'
+            'if [ "$1" = stop ]; then exit "$STOP"; fi\n'
+            'if [ "$1" = inspect ]; then echo "$RESULT"; exit "$INSPECT"; fi\n'
+        )
+        for runtime in ("docker", "podman"):
+            (self.root / runtime).write_text(fake)
+            for result, stop, inspect, ok in (
+                ("exited 0 false", 0, 0, True), ("stopped 0 false", 0, 0, True),
+                ("exited 137 false", 0, 0, False), ("exited 0 true", 0, 0, False),
+                ("running 0 false", 0, 0, False), ("exited 0 false", 0, 1, False),
+                ("exited 0 false", 1, 0, False), ("", 0, 0, False),
+            ):
+                with self.subTest(runtime=runtime, result=result, stop=stop, inspect=inspect):
+                    self.log.write_text("")
+                    run = self.call(
+                        "bash", "-uc", ". test/lib.sh; stop_server b", WEEDDUET_RUNTIME=runtime,
+                        RESULT=result, STOP=str(stop), INSPECT=str(inspect),
+                    )
+                    self.assertEqual(run.returncode == 0, ok, run.stderr)
+                    calls = self.log.read_text()
+                    self.assertRegex(calls, r"^stop -t 60 wd-[0-9a-f]{24}-b\n")
+                    if not ok:
+                        self.assertIn("stop", run.stderr)
+        self.preserved()
+
     def test_failed_partition_prints_only_warning_counts_and_stays_failed(self):
         lib = self.root / "test/lib.sh"
         lib.write_text(
@@ -97,6 +185,49 @@ run_scenario() { verify_fixture t02 100 1; }
         self.assertNotIn("private-payload", result.stdout + result.stderr)
         self.assertNotIn("/t02/b-", result.stdout + result.stderr)
         self.preserved()
+
+    def test_disk_loss_refuses_a_failed_stop_or_unconfirmed_container_removal(self):
+        # Model a good read followed by a failed shutdown. Never proceed to a volume removal.
+        lib = self.root / "test/lib.sh"
+        lib.write_text(
+            """PASS=0; FAIL=0; CT=runtime; W=tool
+WORK=$HOME; RIG=local; IMG=image
+runtime() {
+  echo "$*" >> "$LOG"
+  case "$1 $2" in
+    "inspect -f") echo anonymous ;;
+    "container inspect") return 0 ;;
+    "volume inspect") [[ "$3" == local-b-data ]] ;;
+    "volume rm") return 1 ;;
+  esac
+}
+tool() {
+  if [[ $1 == verify ]]; then echo '{"files_a":2,"tree_sha256":"digest"}'; fi
+  if [[ $1 == down ]]; then return "$DOWN"; fi
+  return 0
+}
+rig_up() { :; }
+rig_down() { :; }
+bad() { FAIL=$((FAIL + 1)); }
+node_up() { echo recreate >> "$LOG";return 1; }
+ms() { echo 0; }
+wait_http() { :; }
+put() { :; }
+wait_eq() { return 1; }
+ok() { PASS=$((PASS + 1)); }
+run_scenario() { t06 || :; }
+"""
+        )
+        for status in (0, 1):
+            with self.subTest(down=status):
+                self.log.write_text("")
+                result = self.call("bash", "test/scenarios.sh", "t06", DOWN=str(status))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("inspect -f", self.log.read_text())
+                self.assertNotIn("volume rm", self.log.read_text())
+                self.assertNotIn("recreate", self.log.read_text())
+                self.assertIn("1 failed", result.stdout)
+                self.preserved()
 
     def test_partial_transfer_accepts_only_new_test_pairs(self):
         (self.root / "test/lib.sh").write_text("exit 78\n")

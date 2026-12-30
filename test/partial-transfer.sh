@@ -10,7 +10,7 @@ elif [[ $# != 0 ]]; then
   exit 2
 fi
 # No alternate destinations, sync flags, external state or role changes.
-[[ -z ${WEEDDUET_SYNC_EXTRA:-} ]] || { echo "Use the stock sync settings" >&2; exit 2; }
+[[ -z ${WEEDDUET_SYNC_EXTRA:-} && ${WEEDDUET_TEST_PEERS-address} == address ]] || { echo "Use the stock sync settings" >&2; exit 2; }
 left=${WEEDDUET_TEST_PORT_A:-18888}
 right=${WEEDDUET_TEST_PORT_B:-28888}
 for port in "$left" "$right"; do
@@ -21,7 +21,8 @@ done
 stop_pair() {
   # Give the filers a graceful shutdown interval before sandbox cleanup.
   if [[ ${KEEP:-0} != 1 ]]; then
-    "$CT" stop -t 45 "$RIG-a" "$RIG-b" >/dev/null
+    stop_server a
+    stop_server b
   fi
 }
 tmp="$WORK/transfer"
@@ -39,7 +40,7 @@ $W verify --path /t02 --min-files 72 --read-data --summary --wait 60
 fault="$RIG-gap-sync"
 "$CT" stop -t 20 "$RIG-a-sync" >/dev/null
 "$CT" run -d --name "$fault" --network "container:$RIG-a" --entrypoint weed "$IMG" \
-  filer.sync -a "$RIG-b:1.18888" -b localhost:8888 -isActivePassive -a.filerProxy -b.filerProxy >/dev/null
+  filer.sync -a "$IP_B:1.18888" -b localhost:8888 -isActivePassive -a.filerProxy -b.filerProxy >/dev/null
 for i in $(seq 23 50); do
   test "$(put "$B" "/t02/b-$i.txt" "b$i")" = 201
 done

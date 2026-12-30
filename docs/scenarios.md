@@ -1,9 +1,9 @@
 # Measured scenarios
 
-Every number in this file and in the README comes from the logs in
-[`test/results/`](../test/results/). Each log is the complete output of one
-run of `test/scenarios.sh`; what was removed from them is listed in
-[`test/results/README.md`](../test/results/README.md).
+The historical results below come from the [recorded runs](../test/results/).
+For current `t02` results and the limits of each comparison, see
+[the separate DNS and address trials](../test/results/partition-rejoin.md).
+Both modes now require a verified split before reconnecting and full reads against the same client digest afterwards.
 
 ## Test hosts
 
