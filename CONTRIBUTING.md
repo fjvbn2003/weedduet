@@ -2,8 +2,36 @@
 
 [한국어](CONTRIBUTING.ko.md) · [Branches and releases](BRANCHING.md) · [Security](SECURITY.md)
 
-A useful first contribution can be a failing test, clearer example,
-translation or a brief account of a restore drill. Add a path encoding case or a repair preview that must leave both filers unchanged.
+Both servers list the same files. If the same file is missing on both, what
+would you compare them with?
+
+## Build a reference from the original writes
+
+Run the [tree checks](test/test_review_tree.py) from the repository root
+with Python 3.9+ on Linux or macOS. They work in a temporary directory
+without contacting a filer.
+
+```sh
+python3 -B test/test_review_tree.py -v -k two_writer_receipt_set -k change_after_read
+```
+
+The `t11` test starts from a [list of intended writes](test/file_receipts.py).
+File `a-1.txt` contains `a1` and `b-50.txt` contains `b50`.
+The `tree_sha256` from an [independent read](examples/review_tree.py)
+must match the reference.
+
+The second test changes a file just after reading it. It passes only if
+the code raises an error containing `changed`. A file that changed during
+review cannot serve as the reference for recovery.
+
+The [missing file 28](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html#rejoin)
+and [one-byte difference](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html#one-byte)
+exercises use `/t02`. The digest includes the root path, so a digest for
+`/t11` cannot stand in for it.
+
+Changes to `serve` need the [earlier automatic routing test](test/routing-automatic.md).
+For `examples/routing/haproxy.cfg`, run the [approval and restart exercise](docs/routing.md#haproxy).
+The route should stay closed after the peer returns.
 
 ## Start with a small reproduction
 
@@ -11,8 +39,8 @@ translation or a brief account of a restore drill. Add a path encoding case or a
    Include the command, versions, expected behavior and the smallest
    synthetic fixture that demonstrates the problem.
 2. Fork the project and create a short-lived branch from current `main`.
-3. Run the offline checks below, add a failing regression and run them again
-   after the fix. Exercise the changed behavior on a disposable host.
+3. Run the offline checks below. For a bug, reproduce it in a test first,
+   then run the checks again after the fix. Exercise the changed behavior on a disposable host.
 4. Open a focused pull request against `main`. Describe the risk to existing
    data, test output, compatibility and how an operator can roll back.
    Drafts are welcome for early feedback.
@@ -91,7 +119,7 @@ Bug reports with a reproducing scenario are the most useful contribution.
   make unit                 # offline checks and guard regressions, no containers
   test/scenarios.sh                              # all scenarios; Podman, or Docker where there is no Podman
   WEEDDUET_RUNTIME=docker test/scenarios.sh t01  # Docker, one scenario
-  test/routing.sh haproxy                        # after a change to `serve` or examples/routing/
+  test/routing.sh haproxy                        # earlier automatic routing experiment
   ```
 
   They start two SeaweedFS nodes (four containers) on the local machine. The

@@ -8,8 +8,9 @@ repairs anything.
 
 ## One active node
 
-Both nodes always accept writes, and `serve` says so on both. Send all clients
-to **one** node and keep the other for the time when the first one fails.
+Both filers accept writes. The [HAProxy example](#haproxy) admits clients
+only to the approved server. A cut link interrupts application access. Any
+client that can reach the filer directly can bypass this control.
 
 > - **The other node may show older files.** It pulls changes after the first
 >   node has acknowledged them. After a move, files can be missing or old until
@@ -46,11 +47,12 @@ An IPv6 address goes in brackets, `--listen '[::1]:8889'`.
 | --- | --- | --- |
 | `/filer` | The filer of this node answers and has stored a file lately. The peer does not matter. | 503 |
 | `/s3` | The same, and the gateway named with `--s3 IP:PORT` denies an anonymous listing. | 503 |
-| `/health` | Both nodes pass the same checks as `weedduet check`, and this node stores files. For alerts, not for routing. | 503 |
+| `/health` | Both nodes pass the same checks as `weedduet check`, and this node stores files. Also checked on both sides by the proxy. | 503 |
 | `/state` | Always. JSON with all reasons and the age of each answer. | |
 
-If replication breaks, `/filer` stays 200 on both nodes and `/health` becomes 503
-on both. Do not route by `/health`: a cut link would close both nodes.
+When replication breaks, `/filer` may still return 200 on both nodes. A 503
+from `/health` closes the sample route. Both nodes must pass the checks
+again and an operator must approve before clients can connect.
 
 `GET`, `HEAD` and `OPTIONS` get the same status. Another path is 404, another
 method 405, a request above 8 KiB 431, and one that takes longer than 5 s 408.
@@ -171,63 +173,125 @@ start the node.
 
 ## HAProxy
 
-The file is [haproxy.cfg](../examples/routing/haproxy.cfg). Check your own copy
-with `haproxy -c -f haproxy.cfg` and rehearse a move before you use it.
+Does reading file 32 mean that file 28 arrived? In the
+[path-by-path check](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html#rejoin),
+B had all 100 files. On A, file 32 from B was readable. Two reads of file 28
+on A both returned 404.
+
+[This configuration](../examples/routing/haproxy.cfg) sends clients on
+`127.0.0.1:18888` **only to A's filer**. HAProxy uses B for health checks
+alone. It expects `200` and `yes` on `/filer` and `/health` on both servers.
+A failed check on either side closes existing sessions and refuses new ones.
+The route stays `HELD` after both respond again. Maintenance on B also takes
+this route out of service.
+
+1. The filer has no login. Block direct writes from applications and workers
+   while keeping replication between filers available.
+2. Quiesce writers and [compare both copies](operations.md#compare-against-a-reviewed-record)
+   with the approved list. The same names and lengths can hide
+   [a one-byte change](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html#one-byte).
+   Account for writes that received no reply.
+3. If a file is missing or different, stay closed. Preserve the original content
+   and both copies. Never regenerate the reference from the current files to
+   make the check pass.
+
+### Rehearse the decision
+
+Tested with HAProxy 3.2.31 and Lua 5.4.9. Follow the [Duet Lab setup and operator steps](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/README.md).
+Run these from the root of that checkout. The first command simulates the
+servers. The second prints a configuration. Neither alters a running service.
+
+```sh
+python3 -B examples/approved_route/rehearse.py weedduet A --expiry
+python3 -B examples/approved_route/config.py weedduet A --a 192.0.2.11 --b 192.0.2.12
+```
+
+The exercise waits 61 seconds after issuing a review number. Stop if the
+expired number opens the route, or if the same client session still works
+after the peer disappears and comes back.
+
+On a separate test host, replace the example addresses with your two server
+addresses. Verify the [approval script](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/approval.lua) against the
+SHA-256 at the top of the configuration. Place it at `/etc/duet-route/approval.lua`.
+Limit access to `/run/duet-route` to the proxy and its administrators. HAProxy
+needs to create its socket there. Run `haproxy -c -f haproxy.cfg`. A missing
+script must fail validation. Keep the approval check in place.
 
 ```text
+# Start closed. Select one application destination. Only probe B, never route to it.
+# Setup and the rehearsal are in docs/routing.md and docs/routing.ko.md.
+# Requires HAProxy with Lua and the reviewed script from Duet Lab.
+# https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/approval.lua
+# SHA256  567e439a2966afe48dc30358a87c5b510eb0655d84bcc94ab2ea41a03daf4318
 global
-    maxconn 4096
+    stats socket /run/duet-route/weedduet.sock mode 600 level admin
+    tune.lua.bool-sample-conversion normal
+    lua-load /etc/duet-route/approval.lua weedduet
 
 defaults
     mode tcp
-    timeout connect 3s
-    timeout check 3s
+    retries 0
+    timeout connect 2s
+    timeout check 2s
     timeout client 1h
     timeout server 1h
 
-# The filer has no login. Whoever reaches this port can change and delete files.
-frontend filer
-    bind 127.0.0.1:8888
-    default_backend filer_one
+frontend application
+    bind 127.0.0.1:18888
+    tcp-request content reject unless { lua.duet-approved -m bool }
+    default_backend weedduet
 
-# One active server. The table remembers it, so a server that returns gets no clients until the other one fails.
-# Every open connection can hold one place in the table. Keep its size above maxconn, or a move is not remembered.
-backend filer_one
-    stick-table type ip size 10k nopurge
-    stick on dst
-    option httpchk GET /filer
+backend weedduet
+    option httpchk
+    http-check connect addr 192.0.2.12 port 8889
+    http-check send meth GET uri /health
     http-check expect status 200
-    default-server check port 8889 inter 2s downinter 1s fall 2 rise 2 on-marked-down shutdown-sessions
-    server node_a 192.0.2.11:8888
-    server node_b 192.0.2.12:8888 backup
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect addr 192.0.2.12 port 8889
+    http-check send meth GET uri /filer
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect port 8889
+    http-check send meth GET uri /health
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect port 8889
+    http-check send meth GET uri /filer
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    server A 192.0.2.11:8888 check init-state fully-down inter 2s fall 1 rise 2 on-marked-down shutdown-sessions
 ```
 
-- **The filer has no login.** HAProxy passes everyone on who reaches its port.
-  Run it on the application host, bound to loopback, and let the firewalls of the
-  two servers admit only that host and the peer.
-- **Bind one address, not `*:8888`.** The key of the table is the address the client
-  connected to, so each address has an active server of its own. Clients of two
-  addresses could write to different nodes.
-- **Keep the table larger than `maxconn`.** HAProxy takes a new place in the table for
-  every connection, also when the address is known. With `size 1 nopurge` there is no
-  place left after the first one, so a move is not remembered. In a test with HAProxy
-  2.8.30 the writes went back to `node_a` as soon as HAProxy called it up again.
-- Clients go to `node_a`. When it fails they go to `node_b` and **stay there**
-  after `node_a` returns, because a node that has just returned may lack the newer
-  files. The table remembers the active server.
-- **Before you stop a node on purpose, stop its `serve`** and wait until the clients
-  have moved. SeaweedFS keeps answering while it shuts down, and writes hang during
-  that time. In one trial with a client that kept writing, `docker restart -t 30`
-  took the whole 30 s, and `/filer` became 503 only after 11 s.
-- To send clients back, pause the writers, run `weedduet verify --wait 60`, and
-  restart HAProxy. It starts with an empty table and chooses `node_a`. **Any other
-  restart or reload of HAProxy does the same**, so do neither while `node_a` is
-  behind. After a reload the old process also keeps its open sessions to `node_b`.
-- Each HAProxy has a table of its own. Two of them can choose different nodes. Use
-  one, or share the table with a `peers` section. That was not tested.
-- `on-marked-down shutdown-sessions` closes the open sessions to the failed node. A
-  client whose write was under way has to treat it as unknown and check.
-- Keep `fall 2` or more. A single lost probe of a healthy node is a short 503.
+Send `duet status` to the admin socket at `/run/duet-route/weedduet.sock`.
+In `HELD weedduet A 192.0.2.11:8888 healthy`, `healthy` reports the
+checks and `HELD` still refuses clients. After the checks above, the operator
+can request `duet review`. Read back the destination. Only if it matches,
+send `duet approve weedduet A <new number>` within 60 seconds. An open
+route stays open past 60 seconds. Use `duet hold` to close it.
+
+The example has no TLS. Checks may miss a short outage between samples.
+Start a fresh review after a restart. Overlapping proxy processes were
+outside this test.
+
+To move to B, stop the old proxy, drain all sessions and verify that writes
+are blocked. Select B in the generator and check the address and both copies
+again before approval. Keep clients on B when A first returns.
+
+### If you already use the earlier file
+
+The earlier example sent connections to B when A stopped answering.
+`test/routing.sh haproxy` still reproduces that behavior with the
+[automatic routing fixture](../test/routing-automatic.cfg). It does not wait
+for approval. The HAProxy 2.8.30 results below refer to that experiment. [Reading the old logs](../test/routing-automatic.md)
+
+The new listener uses port **18888** in place of 8888. Updating a checkout will not replace a
+running proxy. Pause writes and inventory the old listeners, sockets and
+sessions first. If validation fails, stay closed and investigate. Restoring
+the previous file would also restore automatic redirection.
 
 ### S3 clients
 
@@ -270,7 +334,7 @@ B the old one, while `/health` said yes. `/health` does not compare files. `veri
 - 64 idle connections closed the port of `serve` to everyone else for 5 s.
 
 **HAProxy and the systemd unit were not part of these runs.** They were not installed
-on that machine. CI ran the example with HAProxy 2.8.30 on Ubuntu 24.04, x86_64, one
+on that machine. CI ran the automatic routing fixture with HAProxy 2.8.30 on Ubuntu 24.04, x86_64, one
 trial each ([Docker 28.0.4](../test/results/x86_64-docker-20261226-routing-ci.log),
 [Podman 4.9.3](../test/results/x86_64-podman-20261226-routing-ci.log)). A client opened
 a new connection for every write:

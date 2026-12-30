@@ -18,7 +18,8 @@ dedicated address on each host. The [S3 drill](../docs/s3.md) adds an
 application gateway on a protected link, with credentials scoped to one bucket.
 The single-host rig in [test/lib.sh](../test/lib.sh) uses container networks.
 
-[routing/](routing/) holds a HAProxy file and a systemd unit for `weedduet serve`.
+[routing/](routing/) contains an HAProxy configuration and a service unit for `weedduet serve`.
+The proxy requires the approval script from Duet Lab and starts closed.
 Read [Sending clients to one of the two nodes](../docs/routing.md) first. [한국어](../docs/routing.ko.md).
 
 ## 1. Servers without internet access: carry a bundle

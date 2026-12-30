@@ -79,8 +79,10 @@ bin/weedduet repair --path /documents --dry-run --max-paths 50
 
 ## 서비스 종료와 재시작
 
-로드 밸런서가 `weedduet serve`를 쓴다면 이 노드의 `serve`부터 멈추고 클라이언트가
-[옮겨 갈](routing.ko.md#haproxy) 때까지 기다리세요.
+먼저 앱의 쓰기와 직접 접속을 멈추세요. [승인 방식의 HAProxy](routing.ko.md#haproxy)에서는
+`duet hold`로 경로를 닫고 기존 세션이 사라졌는지 확인합니다.
+`serve`를 먼저 끄면 이전 자동 전환 설정에서 B로 요청이 넘어갈 수 있습니다.
+양쪽 상태와 승인한 파일 목록을 확인한 뒤에만 경로를 다시 여세요.
 
 `down`은 컨테이너 이름과 구성 정보를 확인하고, 중지된 컨테이너만 ID로
 제거합니다. 이미 없는 컨테이너는 정상으로 처리합니다. 런타임에 연결할 수 없거나

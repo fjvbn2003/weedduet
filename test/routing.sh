@@ -1,9 +1,9 @@
 #!/bin/bash
-# `weedduet serve` and the files of docs/routing.md, against two real nodes.
+# Exercise `weedduet serve` and the automatic routing fixture on two real nodes.
 #
 #   test/routing.sh [haproxy] [systemd]      default: both
 #
-#   haproxy   two nodes, one `weedduet serve` for each, and HAProxy with the shipped file.
+#   haproxy   two nodes, one `weedduet serve` for each, and the automatic routing fixture.
 #             Without HAProxy only the answers it would act on are checked, and the part
 #             counts as skipped.
 #   systemd   systemd-analyze verify, and the unit in the systemd user session if there is one.
@@ -160,17 +160,18 @@ part_haproxy() {
   local out before=$FAIL
   HAPROXY=$(command -v haproxy || true)
   HP=$(free_port); FP=$(free_port)
-  echo "== haproxy: one active server through a stop, a freeze, a cut link and refused writes"
+  echo "== haproxy (automatic test fixture): one active server through a stop, a freeze, a cut link and refused writes"
   if [ -n "$HAPROXY" ]; then
     $HAPROXY -v | head -1 | sed 's/^/  | /'
-    out=$($HAPROXY -c -f $EX/haproxy.cfg 2>&1) && ok "haproxy -c accepts the file as shipped" || bad "haproxy -c on the shipped file"
+    out=$($HAPROXY -c -f test/routing-automatic.cfg 2>&1) && ok "haproxy -c accepts the automatic routing fixture" || bad "haproxy -c on the automatic fixture"
     [ -z "$out" ] || echo "$out" | sed 's/^/  | /'
   else
     echo "  haproxy is not installed here. Only the answers it would act on are checked."
   fi
-  out=$($BAL fill $EX/haproxy.cfg "$WORK/haproxy.cfg" "192.0.2.11:8888=>$ADDR_A:$PA*1" "192.0.2.12:8888=>$ADDR_B:$PB*1" \
+  # On macOS both data ports are on 127.0.0.1, but B answers health checks on ::1.
+  out=$($BAL fill test/routing-automatic.cfg "$WORK/haproxy.cfg" "192.0.2.11:8888=>$ADDR_A:$PA*1" "192.0.2.12:8888=>$ADDR_B:$PB addr $SERVE_B*1" \
     "check port 8889 =>check port $HP *1" "bind 127.0.0.1:8888=>bind 127.0.0.1:$FP*1") || { bad "fill in the example: $out"; return 1; }
-  diff $EX/haproxy.cfg "$WORK/haproxy.cfg" | sed -n 's/^> */  | replaced: /p'
+  diff test/routing-automatic.cfg "$WORK/haproxy.cfg" | sed -n 's/^> */  | replaced: /p'
   # A second file, so that the test can ask which server took a write. The example stays as it is.
   printf 'global\n    stats socket %s mode 600 level user\n' "$WORK/h.sock" > "$WORK/stats.cfg"
   rig_up || { bad "could not build the pair"; return 1; }

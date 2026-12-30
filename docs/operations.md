@@ -79,8 +79,11 @@ Run `./duet-lab run seaweedfs --report report.html` inside [Duet Lab](https://gi
 
 ## Stopping and restarting a node
 
-If a load balancer uses `weedduet serve`, stop the `serve` of this node first and
-wait until its clients have [moved](routing.md#haproxy).
+Stop application writes and block direct connections first. With the
+[operator-controlled proxy](routing.md#haproxy), issue `duet hold` and
+verify that existing sessions have ended. Stopping `serve` first could
+redirect clients to B under the old automatic configuration. Reopen only
+after checking both servers and comparing the files to the approved list.
 
 `down` checks the name and container layout, stops by ID and only removes a
 stopped container. It accepts an absent container. A failed runtime query

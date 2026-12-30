@@ -8,8 +8,8 @@
 
 ## 활성 노드는 하나로
 
-두 노드는 항상 쓰기를 받으며, `serve`도 양쪽 모두 정상이라고 답합니다. 클라이언트는 모두
-**한 노드**로 보내고, 다른 노드는 그 노드에 장애가 났을 때 쓰세요.
+파일러는 양쪽 모두 쓰기를 받을 수 있습니다. [HAProxy 예제](#haproxy)는
+운영자가 승인한 쪽으로만 앱을 연결합니다. 한쪽이 끊기면 앱은 기다립니다.
 
 > - **다른 노드에는 예전 파일이 있을 수 있습니다.** 첫 노드가 쓰기에 응답한 뒤에야 변경을
 >   가져오기 때문입니다. 클라이언트를 옮긴 뒤에는 첫 노드가 돌아와 변경을 보낼 때까지
@@ -46,12 +46,12 @@ curl -i http://127.0.0.1:8889/filer
 | --- | --- | --- |
 | `/filer` | 이 노드의 파일러가 응답하고 최근에 파일을 저장했습니다. 상대 노드의 상태는 보지 않습니다. | 503 |
 | `/s3` | `/filer` 조건을 만족하고, `--s3 IP:PORT`로 지정한 게이트웨이가 익명 목록 조회를 거부합니다. | 503 |
-| `/health` | 두 노드가 `weedduet check`와 같은 검사를 통과하고, 이 노드가 파일을 저장합니다. 경보용이며 라우팅에는 쓰지 않습니다. | 503 |
+| `/health` | 두 노드가 `weedduet check`와 같은 검사를 통과하고, 이 노드가 파일을 저장합니다. 프록시가 양쪽을 확인할 때도 사용합니다. | 503 |
 | `/state` | 항상 답합니다. 모든 원인과 응답이 지난 시간을 담은 JSON입니다. | |
 
-복제가 끊겨도 `/filer`는 양쪽에서 200을 유지하고, `/health`는 양쪽에서 503으로 바뀝니다.
-`/health`로 라우팅하면 노드 사이의 연결이 끊겼을 때 두 노드가 모두 빠지므로 그렇게 쓰지
-마세요.
+복제가 끊겨도 `/filer`는 양쪽에서 200일 수 있습니다. `/health`가 503으로 바뀌면
+예제 프록시는 양쪽의 상태를 확인할 수 있을 때까지 앱 연결을 차단합니다.
+그 뒤에도 사람이 승인할 때까지 기다립니다.
 
 `GET`, `HEAD`, `OPTIONS`의 상태 코드는 같습니다. 다른 경로는 404, 다른 메서드는 405, 8 KiB를
 넘는 요청은 431, 5초 넘게 걸리는 요청은 408입니다. 동시에 64개까지 연결을 받고, 넘는 연결은
@@ -165,62 +165,117 @@ journalctl --user -u weedduet-serve     # 응답이 바뀔 때마다 한 줄
 
 ## HAProxy
 
-파일은 [haproxy.cfg](../examples/routing/haproxy.cfg)에 있습니다. 고친 파일은
-`haproxy -c -f haproxy.cfg`로 검사하고, 사용하기 전에 전환을 연습하세요.
+A에서 32번 파일을 읽었다면 28번도 받았을까요? [이름별로 다시 읽어 본 기록](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html#rejoin)에서는
+**B에** 100개가 있었습니다. **A에서는** B가 쓴 32번을 읽을 수 있었지만
+28번은 두 번 다 404였습니다. 파일 하나를 읽었다고 나머지 쓰기까지 확인할 수는 없습니다.
+
+[이 설정](../examples/routing/haproxy.cfg)은 `127.0.0.1:18888`로 접속한 앱을
+**A의 파일러에만** 연결합니다. B에서는 상태만 읽습니다. 두 서버의 `/filer`와 `/health`가
+모두 `200`과 `yes`를 반환해야 합니다. 어느 한쪽이라도 검사에 실패하면
+기존 연결을 끊고 새 연결도 막습니다. 양쪽이 돌아와도 `HELD`가 유지됩니다.
+B만 점검하는 동안에도 이 경로는 쓸 수 없습니다.
+
+1. 파일러에는 로그인이 없습니다. 앱과 작업 프로세스가 프록시를 통하지 않고
+   쓸 수 있는 경로를 모두 차단하세요. 파일러 사이의 복제 통신은 유지합니다.
+2. 쓰기를 멈춘 뒤 [양쪽 파일 대조](operations.ko.md#검토한-기록과-비교하기)를 하세요.
+   경로와 크기가 같아도 [한 바이트가 다를 수 있습니다](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html#one-byte).
+   승인한 목록과 두 사본이 일치하는지 확인하세요. 응답을 못 받은 쓰기도 조사합니다.
+3. 누락이나 불일치가 있으면 닫아 두세요. 처음 쓴 본문과 두 사본을 각각 보존합니다.
+   검증을 통과시키려고 지금 보이는 파일에서 기준 목록을 다시 만들지 마세요.
+
+### 먼저 연습할 일
+
+HAProxy 3.2.31과 Lua 5.4.9에서 확인했습니다. [실습 준비와 승인 절차](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/README.ko.md)를
+따라 Duet Lab을 준비한 뒤 그 저장소 최상위 폴더에서 실행하세요.
+첫 줄은 서버의 응답을 흉내 내고, 다음 줄은 설정만 출력합니다.
+실행 중인 서비스를 건드리지 않습니다.
+
+```sh
+python3 -B examples/approved_route/rehearse.py weedduet A --expiry --lang ko
+python3 -B examples/approved_route/config.py weedduet A --a 192.0.2.11 --b 192.0.2.12
+```
+
+실습은 검토 번호를 발급한 뒤 61초 기다립니다. 만료된 번호로 열리거나,
+상대 서버가 돌아왔을 때 이전 연결을 계속 쓸 수 있다면 중단하세요.
+
+별도 시험 장비에서 아래 설정을 쓸 때는 설명용 주소를 두 서버의 주소로 바꾸고
+[승인 스크립트](https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/approval.lua)를 검증해 `/etc/duet-route/approval.lua`에 둡니다.
+SHA-256은 설정 맨 위에 있습니다. `/run/duet-route`는 HAProxy가 소켓을 만들 수
+있고 관리자만 접근할 수 있게 제한하세요. `haproxy -c -f haproxy.cfg`로 검사합니다.
+스크립트가 없으면 설정 검사에 실패합니다. 이때 승인 검사를 빼지 마세요.
 
 ```text
+# Start closed. Select one application destination. Only probe B, never route to it.
+# Setup and the rehearsal are in docs/routing.md and docs/routing.ko.md.
+# Requires HAProxy with Lua and the reviewed script from Duet Lab.
+# https://github.com/fjvbn2003/duet-lab/blob/957ee88004d012a9788ded8b22fd4506c4ae1f8b/examples/approved_route/approval.lua
+# SHA256  567e439a2966afe48dc30358a87c5b510eb0655d84bcc94ab2ea41a03daf4318
 global
-    maxconn 4096
+    stats socket /run/duet-route/weedduet.sock mode 600 level admin
+    tune.lua.bool-sample-conversion normal
+    lua-load /etc/duet-route/approval.lua weedduet
 
 defaults
     mode tcp
-    timeout connect 3s
-    timeout check 3s
+    retries 0
+    timeout connect 2s
+    timeout check 2s
     timeout client 1h
     timeout server 1h
 
-# The filer has no login. Whoever reaches this port can change and delete files.
-frontend filer
-    bind 127.0.0.1:8888
-    default_backend filer_one
+frontend application
+    bind 127.0.0.1:18888
+    tcp-request content reject unless { lua.duet-approved -m bool }
+    default_backend weedduet
 
-# One active server. The table remembers it, so a server that returns gets no clients until the other one fails.
-# Every open connection can hold one place in the table. Keep its size above maxconn, or a move is not remembered.
-backend filer_one
-    stick-table type ip size 10k nopurge
-    stick on dst
-    option httpchk GET /filer
+backend weedduet
+    option httpchk
+    http-check connect addr 192.0.2.12 port 8889
+    http-check send meth GET uri /health
     http-check expect status 200
-    default-server check port 8889 inter 2s downinter 1s fall 2 rise 2 on-marked-down shutdown-sessions
-    server node_a 192.0.2.11:8888
-    server node_b 192.0.2.12:8888 backup
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect addr 192.0.2.12 port 8889
+    http-check send meth GET uri /filer
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect port 8889
+    http-check send meth GET uri /health
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    http-check connect port 8889
+    http-check send meth GET uri /filer
+    http-check expect status 200
+    http-check expect hdr name content-length value -m str 4
+    http-check expect string "yes\n"
+    server A 192.0.2.11:8888 check init-state fully-down inter 2s fall 1 rise 2 on-marked-down shutdown-sessions
 ```
 
-- **파일러에는 로그인이 없습니다.** HAProxy는 자기 포트에 닿는 모든 요청을 그대로 넘깁니다.
-  애플리케이션이 있는 장비에서 루프백 주소로 실행하고, 두 서버의 방화벽에서는 그 장비와 상대
-  노드만 허용하세요.
-- **`*:8888`이 아니라 주소 하나에만 바인드하세요.** 클라이언트가 접속한 주소가 테이블의 키이므로
-  활성 서버도 주소마다 따로 정해집니다. 주소가 둘이면 클라이언트가 서로 다른 노드에 쓸 수 있습니다.
-- **테이블 크기는 `maxconn`보다 크게 두세요.** HAProxy는 이미 아는 주소로 들어온 연결에도 테이블
-  자리를 하나씩 새로 잡습니다. `size 1 nopurge`로 두면 첫 항목이 들어간 뒤에는 남은 자리가 없어서
-  서버가 바뀐 것을 기록하지 못합니다. HAProxy 2.8.30으로 시험했을 때, HAProxy가 `node_a`를 다시 정상으로
-  판정하자마자 쓰기가 `node_a`로 돌아갔습니다.
-- 클라이언트는 `node_a`로 갑니다. `node_a`에 장애가 나면 `node_b`로 가고, `node_a`가 돌아온
-  뒤에도 **`node_b`에 남습니다.** 막 돌아온 노드에는 새 파일이 없을 수 있기 때문입니다. 현재 활성
-  서버는 테이블이 기억합니다.
-- **노드를 일부러 멈출 때는 그 노드의 `serve`부터 멈추고** 클라이언트가 옮겨 갈 때까지
-  기다리세요. SeaweedFS는 종료하는 동안에도 계속 응답하지만, 그동안 쓰기는 끝나지 않습니다.
-  클라이언트가 계속 쓰는 상태로 한 번 시험했을 때 `docker restart -t 30`은 30초를 모두 썼고,
-  `/filer`는 11초가 지나서야 503이 됐습니다.
-- 클라이언트를 되돌리려면 쓰기를 멈추고 `weedduet verify --wait 60`을 실행한 다음 HAProxy를 다시
-  시작합니다. 테이블이 빈 상태로 시작하므로 `node_a`를 고릅니다. **다른 이유로 HAProxy를 다시
-  시작하거나 설정을 다시 읽게(reload) 해도 똑같이 동작합니다.** `node_a`가 뒤처져 있을 때는 둘 다
-  하지 마세요. reload한 뒤에는 이전 프로세스가 `node_b`로 열린 세션도 계속 유지합니다.
-- 테이블은 HAProxy마다 따로 있습니다. HAProxy가 두 대이면 서로 다른 노드를 고를 수 있습니다. 한
-  대만 쓰거나 `peers` 절로 테이블을 공유하세요. 공유하는 구성은 시험하지 않았습니다.
-- `on-marked-down shutdown-sessions`는 장애가 난 노드로 열린 세션을 끊습니다. 쓰기를 보내던
-  클라이언트는 결과를 알 수 없는 것으로 보고 확인해야 합니다.
-- `fall`은 2 이상으로 두세요. 멀쩡한 노드도 조회 하나가 실패하면 잠깐 503을 답합니다.
+관리 소켓 `/run/duet-route/weedduet.sock`에서 `duet status`를 조회하세요.
+`HELD weedduet A 192.0.2.11:8888 healthy`에서 `healthy`는 검사 결과이고
+`HELD`는 여전히 닫혀 있다는 뜻입니다. 위의 대조를 끝낸 운영자가 `duet review`로
+대상을 읽고, 일치할 때만 60초 안에 `duet approve weedduet A <이번 번호>`로 승인합니다.
+승인한 경로가 60초 뒤에 닫히지는 않습니다. 닫으려면 `duet hold`를 사용하세요.
+
+이 예제에는 TLS가 없습니다. 두 검사 사이에 지나간 짧은 장애를 놓칠 수 있습니다.
+프록시 재시작 시 처음부터 다시 검토하세요. 이전 프로세스가 남는 재시작은 시험하지 않았습니다.
+
+B로 옮길 때는 이전 프록시와 세션을 종료하고 쓰기 차단부터 확인합니다.
+설정 생성기에서 B를 선택한 뒤 대상 주소와 양쪽 파일을 다시 확인하고 승인하세요.
+A가 복구됐다는 이유로 앱을 A로 되돌리지 마세요.
+
+### 기존 설정을 사용 중이라면
+
+이전 예제는 A가 응답하지 않으면 요청을 B로 보냈습니다.
+[자동 전환 시험용 설정](../test/routing-automatic.cfg)은 지금도 `test/routing.sh haproxy`에서 그 동작을 재현합니다.
+운영자가 승인할 때까지 기다리지 않습니다. 아래 HAProxy 2.8.30 기록은 이 시험에 해당합니다. [시험 기록 읽기](../test/routing-automatic.ko.md)
+
+앱의 접속 포트가 8888에서 **18888**로 바뀌었습니다. 이전 설정이 이미 실행 중이면 저장소를 업데이트해도 그대로 동작합니다.
+변경 전에 쓰기를 멈추고 이전 주소와 소켓, 열린 세션을 확인하세요.
+설정 검증에 실패하면 앱을 닫아 둔 채 원인을 확인합니다. 이전 설정을 다시
+불러오면 자동 전환도 함께 돌아옵니다.
 
 ### S3 클라이언트
 
@@ -264,7 +319,7 @@ arm64 장비 한 대에서 Docker 29.7.2와 SeaweedFS 3.85로 [한 번 실행한
 - 아무 요청도 보내지 않는 연결 64개를 열자, 다른 연결은 5초 동안 `serve`의 응답을 받지 못했습니다.
 
 **이 실행들에는 HAProxy와 systemd 유닛이 포함되지 않았습니다.** 그 장비에 설치되어 있지 않았기
-때문입니다. 예제 설정은 CI에서 HAProxy 2.8.30으로 실행했습니다. 환경은 Ubuntu 24.04, x86_64이고 각각
+때문입니다. 자동 전환 시험용 설정은 CI에서 HAProxy 2.8.30으로 실행했습니다. 환경은 Ubuntu 24.04, x86_64이고 각각
 한 번씩 시험했습니다([Docker 28.0.4](../test/results/x86_64-docker-20261226-routing-ci.log),
 [Podman 4.9.3](../test/results/x86_64-podman-20261226-routing-ci.log)). 클라이언트는 쓰기마다 새로
 연결했습니다.

@@ -317,9 +317,10 @@ Use `repair --dry-run --max-paths 50` to inspect a plan without even a marker wr
 
 See the [operations guide](docs/operations.md) for metrics and recovery steps.
 
-`weedduet serve` answers HTTP health checks, so that HAProxy or another balancer
-can send clients to one node and move them when it stops storing files. After a
-move clients can see older files. [Sending clients to one of the two nodes](docs/routing.md).
+The [HAProxy example](docs/routing.md#haproxy) connects applications
+only to A's filer. Recovery on both sides still requires operator approval
+to resume traffic. The listening port has changed since the automatic
+routing example. Block direct connections separately.
 
 To try a partition on a disposable pair, run
 `./duet-lab run seaweedfs --report replay.html` in [Duet Lab](https://github.com/fjvbn2003/duet-lab).

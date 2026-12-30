@@ -7,6 +7,15 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- On Docker Desktop for Mac, the automatic routing experiment now checks
+  each filer on its own loopback address. A healthy A could mask a failed B.
+
+- The [HAProxy example](docs/routing.md#haproxy) starts closed. It checks
+  both servers and requires explicit approval to send traffic to A. It
+  uses port `18888` instead of `8888` and requires Duet Lab's Lua script.
+  [The earlier file](test/routing-automatic.cfg) remains a test fixture.
+  Review the migration notes before changing an existing proxy.
+
 - The partition test now uses the two reserved link addresses from the test
   network. `make partition-names` exercises dynamic DNS with the same checks.
   A [19-file gap](test/results/partition-rejoin.md) shows why successful

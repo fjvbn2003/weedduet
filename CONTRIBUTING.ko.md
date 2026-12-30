@@ -2,15 +2,36 @@
 
 [English](CONTRIBUTING.md) · [브랜치와 릴리스](BRANCHING.md) · [비공개 제보](SECURITY.md)
 
-첫 기여로 실패하는 테스트, 재현 가능한 예제, 번역이나 복구 실습 기록을 환영합니다.
-경로 인코딩 사례나 미리보기에서 두 파일러가 변경되지 않는지 확인하는 테스트를 추가해 보세요.
+서버 두 대의 파일 목록이 같습니다. 두 서버에 **같은 파일이**
+빠져 있다면 무엇과 대조해야 할까요?
+
+## 처음 쓴 본문으로 대조 목록 만들기
+
+저장소 최상위 폴더에서 [목록 검사](test/test_review_tree.py)를 실행하세요.
+Linux나 macOS에서 Python 3.9 이상이면 됩니다. 임시 디렉터리에 파일을 만들고
+실제 파일러에는 연결하지 않습니다.
+
+```sh
+python3 -B test/test_review_tree.py -v -k two_writer_receipt_set -k change_after_read
+```
+
+`t11` 시험에서는 [처음 쓸 파일과 본문](test/file_receipts.py)을 미리 정해 둡니다.
+`a-1.txt`에는 `a1`, `b-50.txt`에는 `b50`이 들어갑니다.
+[독립적으로 읽은 결과](examples/review_tree.py)의 `tree_sha256`이 예상값과 같아야 합니다.
+
+다음 시험은 파일을 읽은 직후 내용을 바꿉니다. 이때 `changed` 오류가 나야
+통과입니다. 도중에 달라진 파일을 기준으로 다음 복구를 승인하면 안 됩니다.
+
+[28번 파일이 빠진 실험](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html#rejoin)과
+[한 바이트가 다른 대조 목록](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html#one-byte)에서는
+`/t02`를 썼습니다. 루트 경로도 해시에 들어가므로 `/t11`의 해시를 가져다 쓰지 마세요.
 
 ## 시작하기
 
 1. [이슈 목록](https://github.com/fjvbn2003/weedduet/issues)에서 같은 작업을 확인하세요.
    사용한 버전, 명령, 예상 결과와 실제 결과를 합성 데이터로 적어 주세요.
 2. 포크의 최신 `main`에서 작은 작업 브랜치를 만드세요.
-3. 아래 오프라인 검사를 먼저 실행하고, 회귀 테스트가 실패하는지 본 뒤 수정하고 다시 실행하세요.
+3. 아래 오프라인 검사를 실행하세요. 버그를 고칠 때는 먼저 시험으로 재현하세요.
 4. 격리된 환경에서 변경 동작을 확인하고 원본의 `main`으로 PR을 보내세요.
    데이터에 미치는 영향, 테스트 결과, 이전 버전 호환성과 되돌리는 절차를 적어 주세요.
    초안 PR로 일찍 피드백을 받아도 좋습니다.
@@ -35,7 +56,9 @@ Python 3.9 이상, Make, 로컬 컨테이너 엔진을 갖춘 별도 테스트 �
 test/scenarios.sh t01
 ```
 
-`serve`나 `examples/routing/`을 바꾸면 `test/routing.sh haproxy`도 실행합니다.
+`serve`를 고쳤다면 `test/routing.sh haproxy`로 [이전 자동 전환 시험](test/routing-automatic.ko.md)을 재현하세요.
+`examples/routing/haproxy.cfg`에는 [승인과 재시작 실습](docs/routing.ko.md#haproxy)을 사용합니다.
+새 예제는 한쪽이 복구된 뒤에도 앱 연결을 자동으로 열지 않습니다.
 S3 권한이나 기동 절차를 바꾸면 [`make test T=t10`](docs/s3.ko.md)도 실행합니다.
 시험에서 만든 임시 키가 `KEEP=1`로 남은 디렉터리에 있을 수 있습니다.
 명령 출력만 검토 후 공유하고 정책 파일과 원본 서비스 로그는 첨부하지 마세요.

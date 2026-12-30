@@ -315,9 +315,9 @@ bin/weedduet check --prometheus --max-age-seconds 30
 정상은 종료 코드 0, 이상 감지는 1입니다. 위 기준값은 예시입니다.
 표시 파일도 남기지 않는 `repair --dry-run --max-paths 50`으로 계획을 보고, 쓰기를 멈춘 뒤 삭제된 파일이 되살아나지 않는지 확인합니다.
 
-`weedduet serve`는 HTTP 상태 검사에 답합니다. HAProxy 같은 로드 밸런서가 클라이언트를 한
-노드로 보내고, 그 노드가 파일을 저장하지 못하면 다른 노드로 옮길 수 있습니다. 옮긴 뒤에는
-예전 파일이 보일 수 있습니다. [클라이언트를 두 노드 중 한쪽으로 보내기](docs/routing.ko.md).
+[HAProxy 예제](docs/routing.ko.md#haproxy)는 A의 파일러만 앱에 연결합니다.
+한쪽이 끊긴 뒤에는 두 서버가 정상으로 돌아와도 운영자의 승인을 기다립니다.
+이전 자동 전환 예제와 포트가 다릅니다. 직접 접속은 따로 차단하세요.
 
 [운영 가이드](docs/operations.ko.md)에서 지표와 복구 순서를 확인하거나
 [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서
