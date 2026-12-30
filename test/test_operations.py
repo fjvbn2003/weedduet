@@ -552,6 +552,15 @@ class QuadletStartup(unittest.TestCase):
         self.assertEqual(self.check(), 0)
         self.assertNotIn("rm", dict(self.calls))
 
+    def test_stale_server_exit_blocks_even_an_otherwise_safe_replacement(self):
+        for code, oom in ((137, False), (1, True)):
+            with self.subTest(code=code, oom=oom):
+                self.setUp()
+                self.server["State"].update(Status="exited", ExitCode=code, OOMKilled=oom)
+                with self.assertRaises(SystemExit):
+                    self.check()
+                self.assertNotIn("rm", dict(self.calls))
+
     def test_preflight_never_stops_a_live_container_or_touches_an_unrelated_one(self):
         for field, value in (
             (("State", "Running"), True), (("State", "Paused"), True),
@@ -608,7 +617,7 @@ class Shutdown(unittest.TestCase):
         Path(directory.name, "state.json").write_text(json.dumps(
             dict(name="sample", runtime="docker", data="sample-data", initialised=True)))
         self.changes = []
-        self.running = True
+        self.stopped = set()
         self.missing = False
         self.failure = ""
         self.removed = set()
@@ -625,19 +634,23 @@ class Shutdown(unittest.TestCase):
             names = {'sample': ['/data'], 'sample-sync': ['/data']}
             ids = {n: ("%064x" % (i + 1)) for i, n in enumerate(names)}
             name = next((n for n, cid in ids.items() if name == cid), name)
-            if self.missing or name in self.removed:
+            if self.missing or ids[name] in self.removed:
                 return subprocess.CompletedProcess(cmd, 1, b"", b"missing")
             mounts = [] if self.failure == "other" else [dict(Destination=p) for p in names[name]]
             command = ["-c", "echo tick & exec weed filer.sync -a peer"] if name.endswith("-sync") else ["server", "-dir=/data"]
             if self.failure == "other":
                 command = ["unrelated"]
+            if self.failure == "second server":
+                command = ["server", "-dir=/data"]
             data = json.dumps([dict(Id=ids[name], Name="/" + name, Mounts=mounts, Config=dict(Cmd=command),
-                                   State=dict(Status="running" if self.running else "exited"))]).encode()
+                                   State=dict(Status="exited" if ids[name] in self.stopped else "running",
+                                              ExitCode=137 if self.failure == "killed" else 0,
+                                              OOMKilled=self.failure == "oom"))]).encode()
         else:
             self.changes.append(cmd[1:])
             rc = int(action == self.failure)
             if action == "stop" and not rc and self.failure != "still running":
-                self.running = False
+                self.stopped.add(cmd[-1])
             if action == "rm" and not rc:
                 self.removed.add(cmd[-1])
         return subprocess.CompletedProcess(cmd, rc, data, b"error")
@@ -650,7 +663,7 @@ class Shutdown(unittest.TestCase):
     def test_runtime_or_stop_failure_never_reports_success_or_forces_removal(self):
         for failure in ("runtime", "other", "stop", "still running", "rm"):
             with self.subTest(failure=failure):
-                self.failure, self.running, self.changes = failure, True, []
+                self.failure, self.stopped, self.changes = failure, set(), []
                 with self.assertRaises(SystemExit) as e:
                     self.down()
                 self.assertEqual(e.exception.code, 1)
@@ -663,10 +676,41 @@ class Shutdown(unittest.TestCase):
 
     def test_only_a_confirmed_stopped_container_is_removed_by_id(self):
         self.assertEqual(self.down(), 0)
-        self.assertTrue(any(cmd[0] == "rm" for cmd in self.changes))
+        self.assertEqual([cmd[2] for cmd in self.changes if cmd[0] == "stop"], ["30", "60"])
+        self.assertEqual(self.removed, {"%064x" % 1, "%064x" % 2})
         for cmd in self.changes:
             self.assertRegex(cmd[-1], "^[0-9a-f]{64}$")
             self.assertNotIn("-f", cmd)
+
+    def test_server_named_like_a_sync_is_never_stopped_as_a_helper(self):
+        self.failure = "second server"
+        with self.assertRaises(SystemExit):
+            self.down()
+        self.assertEqual(self.changes, [])
+
+    def test_sync_is_never_treated_as_its_own_server(self):
+        with mock.patch.object(subprocess, "run", side_effect=self.runtime), mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):
+                tool["stop_container"]("docker", "sample-sync", 60)
+        self.assertEqual(self.changes, [])
+
+    def test_server_stop_allows_a_minute_even_if_the_sync_has_already_exited(self):
+        self.removed.add("%064x" % 2)
+        self.assertEqual(self.down(), 0)
+        self.assertEqual(self.changes[0], ["stop", "-t", "60", "%064x" % 1])
+
+    def test_keep_a_killed_server_even_if_stop_succeeds_or_down_is_repeated(self):
+        server = "%064x" % 1
+        for cause in ("killed", "oom"):
+            with self.subTest(cause=cause):
+                self.failure, self.stopped, self.changes = cause, set(), []
+                self.removed = {"%064x" % 2}
+                for _ in range(2):
+                    with self.assertRaises(SystemExit) as error:
+                        self.down()
+                    self.assertEqual(error.exception.code, 1)
+                self.assertEqual(self.changes, [["stop", "-t", "60", server]])
+                self.assertNotIn(server, self.removed)
 
     def test_an_already_absent_container_does_not_require_a_stop(self):
         self.missing = True
@@ -703,6 +747,22 @@ class LaunchSettings(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI)] + list(options), timeout=5,
                               env=dict(os.environ, HOME=self.home.name),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+
+    def test_server_grace_belongs_to_the_runtime_not_the_weed_command(self):
+        for runtime in ("podman", "docker"):
+            p = self.cli("up", "--peer", "b", "--runtime", runtime, "--dry-run")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            server, sync = map(shlex.split, p.stdout.splitlines())
+            index = server.index("--stop-timeout")
+            self.assertEqual(server[index + 1], "60")
+            self.assertLess(index, server.index("server"))
+            self.assertNotIn("--stop-timeout", sync)
+        p = self.cli("quadlet", "--peer", "b", "--dry-run")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        server, sync = p.stdout.split("# weedduet-sync.container")
+        self.assertIn("PodmanArgs=--stop-timeout=60", server.split("[Service]")[0].splitlines())
+        self.assertIn("TimeoutStopSec=90", server.split("[Service]")[1].splitlines())
+        self.assertNotIn("stop-timeout", sync)
 
     def test_quadlet_preview_is_non_mutating_and_restart_includes_sync(self):
         with tempfile.TemporaryDirectory() as tmp:

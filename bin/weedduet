@@ -41,6 +41,8 @@ import uuid
 
 VERSION = "0.1.0"
 DEFAULT_IMAGE = "docker.io/chrislusf/seaweedfs:3.85"
+# Podman can send SIGKILL before systemd reaches TimeoutStopSec.
+SERVER_STOP_SECONDS = 60
 MODE_DIR = 1 << 31
 # Paths that are local to one node and must not be compared or repaired.
 LOCAL_PREFIXES = ("/topics/.system/", "/.weedduet/")
@@ -1366,6 +1368,7 @@ def run_cmds(args):
     name = args.name
     # A direct runtime restart cannot revalidate an external credentials file.
     server = [args.runtime, "run", "-d", "--name", name, "--restart", "no" if args.s3_config else "always"]
+    server += ["--stop-timeout", str(SERVER_STOP_SECONDS)]
     if args.s3_config:
         server += ["-v", s3_volume(args)]
     for n in args.network or []:
@@ -1419,7 +1422,7 @@ def cmd_up(args):
                     if s3_policy(args.s3_config, args.s3_access)[1] != args.policy_digest:
                         die("S3 policy changed during startup. Inspect the file before retrying.", 1)
                 except (SystemExit, KeyboardInterrupt, OSError, http.client.HTTPException):
-                    stop_container(args.runtime, args.name, 30, expected_id=cid)
+                    stop_container(args.runtime, args.name, SERVER_STOP_SECONDS, expected_id=cid)
                     raise
             deadline = time.time() + 90
             while True:
@@ -1435,7 +1438,19 @@ def cmd_up(args):
     return 0
 
 
-def stop_container(runtime, name, grace, remove=True, expected_id=None):
+def check_server_exit(name, state):
+    if state["Status"] not in ("stopped", "exited"):
+        return
+    if state.get("OOMKilled") is True:
+        reason = "was killed for memory pressure"
+    elif state.get("ExitCode") == 137:
+        reason = "exited with status 137"
+    else:
+        return
+    die("%s %s. Kept the server. Inspect its logs and data mount before recovery." % (name, reason), 1)
+
+
+def stop_container(runtime, name, grace, remove=True, expected_id=None, *, sync=False):
     """Confirm identity and shutdown. An unavailable runtime is not evidence of a stopped node."""
     def call(*cmd):
         try:
@@ -1458,12 +1473,16 @@ def stop_container(runtime, name, grace, remove=True, expected_id=None):
             cid = info["Id"]
             mounts = {m["Destination"] for m in info["Mounts"]}
             cmd = info["Config"]["Cmd"]
-            if name.endswith("-sync") and cmd and cmd[0] == "-c":
-                matches = len(cmd) == 2 and "exec weed filer.sync " in cmd[1]
+            # A different server may itself be named <name>-sync.
+            if sync:
+                matches = len(cmd) == 2 and cmd[0] == "-c" and "exec weed filer.sync " in cmd[1]
             else:
                 matches = "/data" in mounts and cmd[:2] == ["server", "-dir=/data"]
             if matches and info["Name"].lstrip("/") == name and re.fullmatch("[a-f0-9]{64}", cid):
-                return cid, info["State"]["Status"]
+                state = info["State"]
+                if not sync:
+                    check_server_exit(name, state)
+                return cid, state["Status"]
         except (ValueError, IndexError, KeyError, TypeError, AttributeError):
             pass
         die("cannot confirm %s is a weedduet container. Check its name and mounts" % name, 1)
@@ -1490,8 +1509,8 @@ def stop_container(runtime, name, grace, remove=True, expected_id=None):
 
 def cmd_down(args):
     # Remove the sync container's anonymous image volume. Named volumes survive -v.
-    for name in (args.name + "-sync", args.name):
-        stop_container(args.runtime, name, 30)
+    stop_container(args.runtime, args.name + "-sync", 30, sync=True)
+    stop_container(args.runtime, args.name, SERVER_STOP_SECONDS)
     print("%s: both containers are absent. Named data volumes and host directories were kept" % args.name)
     return 0
 
@@ -1551,6 +1570,8 @@ def quadlet_member(name, role):
                         and len(command) == 2 and command[0] == "-c" and isinstance(command[1], str)
                         and " & exec weed filer.sync " in command[1])
         if managed and stopped and expected:
+            if role == "server":
+                check_server_exit(name, state)
             return info
     except (ValueError, TypeError, KeyError, AttributeError):
         pass
@@ -1611,9 +1632,10 @@ def cmd_quadlet(args):
     server = (
         "# Written by weedduet %s. One SeaweedFS server for this node.\n"
         "[Unit]\nDescription=weedduet SeaweedFS (%s)\n\n"
-        "[Container]\nContainerName=%s\nImage=%s\nLabel=%s=server\n%s%sVolume=%s\nExec=%s\n\n"
-        "[Service]\n%sRestart=always\nRestartSec=5\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
-        % (VERSION, name, name, args.image, UNIT_ROLE, nets, pubs, vol, " ".join(server_args(args)), checks))
+        "[Container]\nContainerName=%s\nImage=%s\nLabel=%s=server\nPodmanArgs=--stop-timeout=%d\n%s%sVolume=%s\nExec=%s\n\n"
+        "[Service]\n%sRestart=always\nRestartSec=5\nTimeoutStartSec=300\nTimeoutStopSec=%d\n\n[Install]\nWantedBy=default.target\n"
+        % (VERSION, name, name, args.image, UNIT_ROLE, SERVER_STOP_SECONDS,
+           nets, pubs, vol, " ".join(server_args(args)), checks, SERVER_STOP_SECONDS + 30))
     sync = (
         "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
         "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\nPartOf=%s.service\n\n"

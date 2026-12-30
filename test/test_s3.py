@@ -185,6 +185,7 @@ class Policy(unittest.TestCase):
                 self.assertIn(hashlib.sha256(self.file.read_bytes()).hexdigest(), first)
             else:
                 self.assertIn("--restart no", first)
+            self.assertIn("--stop-timeout=60" if mode == "quadlet" else "--stop-timeout 60", first)
 
     def test_quadlet_refuses_an_unsafe_script_path(self):
         for name in ("two words", "percent%n", "two\nlines"):
@@ -296,7 +297,7 @@ class Policy(unittest.TestCase):
                 up(args)
             self.assertEqual(runner.call_count, 1)
             if scenario != "unknown-id":
-                end.assert_called_once_with("podman", "node", 30, expected_id=cid)
+                end.assert_called_once_with("podman", "node", 60, expected_id=cid)
             else:
                 end.assert_not_called()
 

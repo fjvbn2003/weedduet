@@ -82,6 +82,39 @@ Use `systemctl --user` for systemd-managed services. Coordinate restarts
 with the service manager so it cannot recreate a container while the CLI is
 working on it. Run `systemctl --user daemon-reload` after replacing a unit.
 
+### Did SeaweedFS finish shutting down?
+
+On both [test hosts](../test/results/ubuntu/quadlet-start.json), `systemctl --user stop`
+returned zero, but the server exited with **137**. The journal explained why.
+Podman sent SIGKILL after ten seconds. The service still had time left on
+its own timer.
+
+Check this **before** starting the service again. Use the name from your
+`.container` file in place of `weedduet`.
+
+```sh
+systemctl --user show weedduet.service -p ActiveState -p Result -p ExecMainStatus
+journalctl --user -b -u weedduet.service --no-pager -n 60
+```
+
+Look for `ActiveState=inactive`, `Result=success` and `ExecMainStatus=0`.
+If you see `137`, save the journal and check for a stop timeout or a
+memory limit. The number alone won’t tell you which. Quadlet may already
+have removed the container. Keep writes closed and compare the two files
+with the last acknowledged copy before planning a repair.
+
+New units give [Podman](https://docs.podman.io/en/v4.9.3/markdown/podman-run.1.html#stop-timeout-seconds)
+60 seconds to stop the server and systemd 90 seconds for the stop job.
+Regenerate both units during a maintenance window. Replacing the CLI alone
+leaves the old timers in place.
+
+For containers started with `up`, `down` allows 30 seconds for sync and 60
+for the server. If it finds a server with exit 137 or `OOMKilled=true`, it
+returns 1 and keeps the container, even on a second attempt. Save the
+container ID, mount details and logs. Check which data belongs to this node
+before removing anything. A different server called `weedduet-sync` is
+never a valid substitute for the sync process.
+
 ## When the server container restarts
 
 The sync container shares the network of the server container. If the server

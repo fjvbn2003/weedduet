@@ -190,7 +190,9 @@ delay itself.
   to SIGKILL` each time node B was stopped (t04, t06, t08). On the Docker
   host an idle node was timed once: `docker stop -t 30` returned after 10.2 s
   with exit code 0, so there it stopped by itself. The node started again
-  without data loss every time.
+  without data loss every time. The [current shutdown check](operations.md#did-seaweedfs-finish-shutting-down)
+  shows how to verify the exit code on a systemd host. New units allow the
+  server 60 seconds. The times above describe the original run.
 - **Rootless Podman needs lingering.** Without `loginctl enable-linger` the
   containers were stopped when the SSH session that started them ended.
 - **`docker rm` has no `-t`.** Docker 29.7.2 answers `unknown shorthand flag:

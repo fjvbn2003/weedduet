@@ -81,6 +81,36 @@ systemd로 관리하는 서비스는 `systemctl --user`로 제어합니다.
 직접 실행하는 CLI와 자동 재시작 정책이 동시에 컨테이너를 관리하지 않도록 하십시오.
 유닛 파일을 갱신한 뒤에는 `systemctl --user daemon-reload`를 실행합니다.
 
+### 서버가 정상 종료됐는지 확인하기
+
+[시험한 두 노드](../test/results/ubuntu/quadlet-start.json) 모두에서 `systemctl --user stop`은
+0을 반환했는데, 서버의 종료 코드는 **137**이었습니다. 저널을 보니 systemd의
+제한 시간이 남아 있는데도 Podman이 10초 뒤에 SIGKILL을 보냈습니다.
+
+서비스를 **다시 시작하기 전에** 확인하세요. 유닛 이름을 바꿨다면 아래
+`weedduet` 자리에 `.container` 파일의 이름을 확장자 없이 넣으세요.
+
+```sh
+systemctl --user show weedduet.service -p ActiveState -p Result -p ExecMainStatus
+journalctl --user -b -u weedduet.service --no-pager -n 60
+```
+
+정상 종료했다면 `ActiveState=inactive`, `Result=success`, `ExecMainStatus=0`이
+나옵니다. `137`이면 먼저 저널을 보관하세요. 시간 초과인지 메모리 부족인지는
+종료 코드만으로 알 수 없습니다. Quadlet이 이미 컨테이너를 지웠을 수도 있습니다.
+쓰기를 막아 둔 채 양쪽 파일을 마지막으로 저장에 성공한 사본과 대조하고
+어느 쪽을 복구할지 정하세요.
+
+새 유닛에서는 [Podman](https://docs.podman.io/en/v4.9.3/markdown/podman-run.1.html#stop-timeout-seconds)의
+서버 종료 시간을 60초로 설정합니다. systemd의 제한 시간은 정리 시간을 포함해 90초입니다.
+실행 파일만 바꾸면 예전 설정이 유지됩니다. 점검 시간에 두 유닛을 함께 다시 만드세요.
+
+`up`으로 직접 띄웠다면 `down`은 동기화 프로세스에 30초, 서버에 60초를 줍니다.
+서버의 종료 코드가 137이거나 `OOMKilled=true`이면 `down`은 1을 반환하고
+서버 컨테이너를 남깁니다. 다시 실행해도 같습니다. 컨테이너 ID와 마운트 정보,
+로그를 보관하고 이 노드의 데이터가 어디에 있는지 확인하세요.
+`weedduet-sync`라는 이름으로 다른 서버가 실행 중이면 `down`은 그 서버를 그대로 둡니다.
+
 ## 서버 컨테이너가 재시작됐을 때
 
 동기화 컨테이너는 서버 컨테이너의 네트워크를 함께 씁니다. 서버 프로세스가 종료되어
