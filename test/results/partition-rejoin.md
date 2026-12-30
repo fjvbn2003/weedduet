@@ -31,6 +31,21 @@ Two other results are easy to confuse with this one.
 - In the [public Podman run](https://github.com/fjvbn2003/weedduet/actions/runs/52767007679/job/163321838995), A had 56 files and B had 100. The guard stopped the disk-loss test. The log counted 44 warning paths and 44 missing files. It lacked the full path comparison and the underlying errors, so we cannot assign a cause.
 - In the [28-file recovery exercise](partial-transfer.md), we deliberately blocked the worker's HTTP reads. It has a different starting point and a known copy budget.
 
+## What if the file count and size both match?
+
+We put one site on each of two Ubuntu VMs on different KubeVirt workers. This time the sites used fixed addresses over WireGuard. We blocked the tunnel for 9.6 seconds. Each client wrote 50 distinct files and got 50 HTTP 201 responses. While the link was down, each site could read only its own 50. A reported `b_unavailable`.
+
+After reconnecting, we read all 100 files on each site. Both matched the [client record](../file_receipts.py). We left the servers alone and changed **one byte in a separate offline copy** of `a-1.txt`, from `a1` to `x1`. Then we generated a second reference with [review_tree.py](../../examples/review_tree.py).
+
+| Reference given to `duet-lab collect` on each VM | Files | Bytes | Result on both VMs |
+| --- | ---: | ---: | --- |
+| One byte changed offline | 100 | 282 | `tree_mismatch`, exit 1 |
+| Original client record | 100 | 282 | `duet_weedduet_tree_verified=1`, exit 0 |
+
+Both checks completed (`duet_collector_success=1`). If you see a mismatch, keep both copies and check where the reference came from before deciding which file to restore. We knew which copy was right because we had recorded the writes independently.
+
+[Two-VM measurements and both digests](ubuntu/partition-pair.json) · [Rebuild the two references locally](../test_partial_transfer.py)
+
 ## Repeat on a disposable host
 
 Use a dedicated Docker or Podman host with the [test prerequisites](partial-transfer.md#try-this-on-a-disposable-host). Run one exercise at a time. Both commands write test data, disconnect the shared network, restore the same address and remove the pair on exit.
@@ -75,6 +90,21 @@ CNI의 DNS 플러그인이 없는 다른 Ubuntu VM에서도 고정 주소를 시
 
 - [공개 Podman 시험](https://github.com/fjvbn2003/weedduet/actions/runs/52767007679/job/163321838995)에서는 A에 56개, B에 100개가 남아 디스크 손실 시험을 중단했습니다. 누락 수와 경고가 난 경로 수가 각각 44개였습니다. 경로 전체를 대조한 기록이나 개별 오류가 없어 원인은 알 수 없습니다.
 - [28개 파일 복구 훈련](partial-transfer.md#한국어)에서는 동기화 프로세스가 HTTP로 본문을 읽지 못하도록 일부러 막았습니다. 실제 장애에 이 훈련의 복사 한도를 그대로 쓰면 안 됩니다.
+
+### 파일 수와 크기가 같으면 안심해도 될까요?
+
+이번에는 서로 다른 KubeVirt 워커에 Ubuntu VM을 한 대씩 만들고 각 VM에 사이트를 하나씩 띄웠습니다. 두 사이트는 WireGuard 안에서 고정 주소를 썼습니다. 통신을 9.6초간 막고 양쪽에 서로 다른 파일을 50개씩 썼습니다. 모두 HTTP 201 응답을 받았지만 각 사이트에서는 그쪽에 쓴 50개만 읽을 수 있었습니다. A에서 확인하니 `b_unavailable`이 나왔습니다.
+
+다시 연결한 뒤 양쪽에서 파일 100개를 모두 읽어 [쓰기를 보낸 쪽의 기록](../file_receipts.py)과 대조했습니다. 전부 일치했습니다. 서버는 그대로 두고 **따로 보관한 사본**에서 `a-1.txt`의 내용만 `a1`에서 `x1`로 한 바이트 바꿨습니다. [review_tree.py](../../examples/review_tree.py)로 새 대조 목록을 만들었습니다.
+
+| 각 VM에서 `duet-lab collect`에 건넨 대조 목록 | 파일 수 | 바이트 | 양쪽 검사 결과 |
+| --- | ---: | ---: | --- |
+| 사본에서 한 바이트 변경 | 100 | 282 | `tree_mismatch`, 종료 코드 1 |
+| 처음 쓴 내용으로 만든 목록 | 100 | 282 | `duet_weedduet_tree_verified=1`, 종료 코드 0 |
+
+두 경우 모두 수집은 성공했습니다(`duet_collector_success=1`). 이번에는 쓰기 기록을 별도로 보관해 두어 어느 쪽이 맞는지 알 수 있었습니다. 운영 중에 불일치가 나오면 양쪽 사본을 보존하고 대조 목록의 출처부터 확인하세요.
+
+[두 VM의 측정값과 해시](ubuntu/partition-pair.json) · [대조 목록 두 개를 다시 만드는 시험](../test_partial_transfer.py)
 
 ### 직접 확인하기
 

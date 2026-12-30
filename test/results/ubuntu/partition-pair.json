@@ -1,0 +1,117 @@
+{
+  "start_utc": "2026-12-30T15:09:52+00:00",
+  "hosts": 2,
+  "distinct_hypervisors": true,
+  "site_per_guest": 1,
+  "network": "WireGuard",
+  "client": {
+    "duet_lab_commit": "6061da9dc3141961405e616a793a1e6d4e9910cd",
+    "weedduet_commit": "747bd786fc6e648b7a646ddaa58ad0ef5e67e244",
+    "duet_tools_tar_sha256": "0ea8e076fbc0699ad5c07ce79bd4d09f44fae696282035d0f6145a62f2168e92",
+    "weedduet_sha256": "3ed3ebf7b9a7f02b1489d5579677b7b52024f9772149dea30f4d432eab585b07"
+  },
+  "hardware": "amd64",
+  "runtime": "rootless Podman 4.9.3",
+  "os": "Ubuntu 24.04.5 LTS",
+  "engine": "SeaweedFS 3.85",
+  "path": "/t02",
+  "automatic_promotion": false,
+  "http201": {
+    "a": 50,
+    "b": 50
+  },
+  "read_while_cut": {
+    "a": 50,
+    "b": 50
+  },
+  "check_while_cut": [
+    "b_unavailable"
+  ],
+  "cut_ms": 9615,
+  "verification_ms": 9034,
+  "verify_exit": 0,
+  "verify": {
+    "files_a": 100,
+    "files_b": 100,
+    "counts": {
+      "only_a": 0,
+      "only_b": 0,
+      "kind_mismatch": 0,
+      "content_differs": 0,
+      "unreadable_a": 0,
+      "unreadable_b": 0
+    },
+    "tree_sha256": "d89f4cc3961ac71b91905e2c453755b596f778784ed4c000b2325386c579ae62"
+  },
+  "read_after_rejoin": {
+    "a": 100,
+    "b": 100
+  },
+  "same_digest_from_b": true,
+  "names_unchanged": true,
+  "closed_tree_metrics": {
+    "negative": {
+      "a": {
+        "healthy": 0,
+        "collector_success": 1,
+        "weedduet_tree_verified": 0,
+        "exit": 1,
+        "tree_mismatch": true
+      },
+      "b": {
+        "healthy": 0,
+        "collector_success": 1,
+        "weedduet_tree_verified": 0,
+        "exit": 1,
+        "tree_mismatch": true
+      }
+    },
+    "approved": {
+      "a": {
+        "healthy": 1,
+        "collector_success": 1,
+        "weedduet_tree_verified": 1,
+        "exit": 0,
+        "tree_mismatch": false
+      },
+      "b": {
+        "healthy": 1,
+        "collector_success": 1,
+        "weedduet_tree_verified": 1,
+        "exit": 0,
+        "tree_mismatch": false
+      }
+    }
+  },
+  "clean_exit": {
+    "a": "exited 0 false",
+    "b": "exited 0 false"
+  },
+  "finish_utc": "2026-12-30T15:12:13+00:00",
+  "empty_after": true,
+  "image": "docker.io/chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a",
+  "references": {
+    "approved": {
+      "bytes": 282,
+      "directories": 0,
+      "files": 100,
+      "path": "/t02",
+      "schema": 1,
+      "tree_sha256": "d89f4cc3961ac71b91905e2c453755b596f778784ed4c000b2325386c579ae62"
+    },
+    "negative": {
+      "bytes": 282,
+      "directories": 0,
+      "files": 100,
+      "path": "/t02",
+      "schema": 1,
+      "tree_sha256": "6d36ca79881792376bcea68dcfba6930dcb297d9b064f0401ce066658b897ac2"
+    }
+  },
+  "negative_control": {
+    "changed_copy": "offline reference only",
+    "path": "/t02/a-1.txt",
+    "from": "a1",
+    "to": "x1"
+  }
+}

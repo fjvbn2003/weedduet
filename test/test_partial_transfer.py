@@ -9,7 +9,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import partial_transfer as transfer
-from file_receipts import reviewed_digest
+from file_receipts import expected, reviewed_digest
 from sandbox import CONTAINERS
 
 
@@ -65,6 +65,40 @@ class Fixture(unittest.TestCase):
             self.assertEqual(cell.find("{*}title").text, f"b-{i}.txt · HTTP {code}")
             self.assertEqual(cell.find("{*}text").text, str(i))
             self.assertEqual(cell.find("{*}path") is not None, i in missing)
+
+    def test_two_hosts_detect_a_different_reference_with_the_same_size(self):
+        root = Path(__file__).resolve().parents[1]
+        run = json.loads((root / "test/results/ubuntu/partition-pair.json").read_bytes())
+        self.assertEqual((run["hosts"], run["site_per_guest"]), (2, 1))
+        self.assertIs(run["automatic_promotion"], False)
+        self.assertEqual(run["check_while_cut"], ["b_unavailable"])
+        self.assertEqual(run["verify"]["tree_sha256"], reviewed_digest("t02"))
+        self.assertEqual(run["verify_exit"], 0)
+        self.assertFalse(any(run["verify"]["counts"].values()))
+        self.assertIs(run["same_digest_from_b"], True)
+        with tempfile.TemporaryDirectory() as folder:
+            tree = Path(folder)
+            for name, text in expected("t02"):
+                (tree / name).write_bytes(text.encode("ascii"))
+            for mode, first in (("approved", b"a1"), ("negative", b"x1")):
+                (tree / "a-1.txt").write_bytes(first)
+                command = [sys.executable, str(root / "examples/review_tree.py"), str(tree), "--path", "/t02"]
+                ref = json.loads(subprocess.check_output(command))
+                self.assertEqual((ref["files"], ref["bytes"]), (100, 282))
+                self.assertEqual(ref, run["references"][mode])
+                matches = ref["tree_sha256"] == run["verify"]["tree_sha256"]
+                self.assertEqual(matches, mode == "approved")
+                for side in ("a", "b"):
+                    self.assertEqual(run["http201"][side], 50)
+                    self.assertEqual(run["read_while_cut"][side], 50)
+                    self.assertEqual(run["read_after_rejoin"][side], ref["files"])
+                    self.assertEqual(run["verify"]["files_" + side], ref["files"])
+                    result = run["closed_tree_metrics"][mode][side]
+                    self.assertEqual(result["collector_success"], 1)
+                    self.assertEqual(result["exit"], int(not matches))
+                    self.assertEqual(result["healthy"], int(matches))
+                    self.assertEqual(result["weedduet_tree_verified"], int(matches))
+                    self.assertIs(result["tree_mismatch"], not matches)
 
     def test_the_count_alone_cannot_authorize_a_copy(self):
         for key, value in (
