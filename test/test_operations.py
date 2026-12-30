@@ -833,6 +833,42 @@ class SyncRecovery(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         return shlex.split(p.stdout.splitlines()[1])[-1]
 
+    def test_sync_waits_only_for_the_local_filer_and_has_a_retry_limit(self):
+        # The prefix runs before any heartbeat or sync child. Only fake
+        # listeners and a fake sleep are available on the test PATH.
+        work = Path(self.home.name)
+        trace = work / "trace"
+        probe = work / "nc"
+        probe.write_text(
+            "#!/bin/sh\n"
+            'echo "$*" >> "$TRACE"\n'
+            'case "$*" in *" 18888") test "$HTTP_ONLY" != yes ;; *) exit 0 ;; esac\n'
+        )
+        probe.chmod(0o700)
+        pause = work / "sleep"
+        pause.write_text('#!/bin/sh\necho "pause $1" >> "$TRACE"\n')
+        pause.chmod(0o700)
+        ready = tool["sync_startup"]()
+        self.assertTrue(self.script().startswith(ready))
+        self.assertNotIn("$", ready)
+        preview = subprocess.run([sys.executable, str(CLI), "quadlet", "--peer", "b", "--dry-run"],
+                                 env=dict(os.environ, HOME=self.home.name), timeout=5, check=True,
+                                 stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertIn('Exec=-c "' + ready, preview.stdout)
+
+        def launch(http_only):
+            trace.write_text("")
+            env = {"TRACE": str(trace), "HTTP_ONLY": http_only, "PATH": str(work)}
+            subprocess.run(["/bin/sh", "-ec", ready + "exit 0"], env=env, timeout=5, check=True)
+            return trace.read_text().splitlines()
+
+        http = "-z -w 1 127.0.0.1 8888"
+        rpc = "-z -w 1 127.0.0.1 18888"
+        self.assertEqual(launch("no"), [http, rpc])
+        self.assertEqual(launch("yes"), [http, rpc, "pause 2"] * 30)
+        probe.unlink()
+        self.assertEqual(launch("yes"), [])
+
     def run_loop(self, outcomes):
         """Run the generated loop with stand-ins. Return the heartbeat numbers at which it stopped PID 1.
 
@@ -852,7 +888,7 @@ n=$(wc -c < "$WORK/beats"); state=$(cut -c $((n)) "$WORK/outcomes")
 printf %s "$state" > "$WORK/state"
 [ "$state" = c ]
 """,
-            "nc": '[ "$(cat "$WORK/state")" = p ]\n',
+            "nc": 'case "$*" in *" -w "*) exit 0 ;; esac\n[ "$(cat "$WORK/state")" = p ]\n',
             "sleep": "exit 0\n",
         }.items():
             (stub / name).write_text("#!/bin/sh\n" + body)
