@@ -46,8 +46,9 @@ weedduet is one Python file (standard library only) that
   (`up`, `quadlet`, `down`),
 - tells you whether a write on one node really arrives on the other (`status`),
 - compares both trees and can [detect the same overwrite on both sides](test/results/verify-scope.md) using a previously saved digest,
-- repairs the differences a partition can leave behind, without deleting
-  anything (`repair`),
+- copies missing or older files with `repair`. Existing contents can be
+  overwritten. Preview the paths and direction with `--dry-run`. Exceeding
+  `--max-paths` or `--max-bytes` rejects the entire plan before copying,
 - prints exactly which versions are in use (`version`),
 - packs the image and itself for servers without internet access and loads
   them there (`bundle`, `load`).
@@ -343,15 +344,19 @@ these rules was not measured.
 
 ### repair is careful with deletes
 
-A file that exists on one side only is either a file whose copy has not
-arrived yet, a file whose delete has not arrived yet, or a leftover of a
-conflict. They look the same. `repair` therefore
+A path present on only one side can mean a delayed copy, a pending
+deletion or a conflict. The listing alone cannot tell you which.
 
-1. refuses to run unless replication works in both directions right now
-   (`--force` overrides),
-2. waits, compares twice, and only touches paths that differ the same way both
-   times,
-3. never deletes: it copies the missing or losing side.
+1. Freeze writes and keep both versions. Review the direction, path and
+   reason in `repair --dry-run`. A preview with copies to make returns 1.
+   It skips marker writes, so a successful preview cannot establish that
+   replication works.
+2. Before applying changes, the tool tests both directions unless you
+   pass `--force`. Paths still changing between scans stop the copy.
+   `--max-paths` and `--max-bytes` limit the whole plan before it starts.
+3. Copying can restore a deleted file or overwrite an existing one.
+   File versus directory conflicts need a manual decision. Read the
+   files on both sides and reconcile them with the application records.
 
 ## Failure scenarios
 
@@ -383,8 +388,8 @@ everything. Details are in [docs/scenarios.md](docs/scenarios.md).
 
 ## Known limitations
 
-- **No quorum, no fencing.** Everything in "Read this first" and "What you can
-  lose".
+- **No quorum or automatic fencing.** Pause writes during a partition and
+  review [which copies may be missing](#what-you-can-lose).
 - **The losing write is not kept.** There is no conflict log. If you need the
   loser, take snapshots or keep versions in the application.
 - **Deleted files can come back.** A delete on one side against an update on
