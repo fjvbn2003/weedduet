@@ -495,6 +495,111 @@ class OperatorLock(unittest.TestCase):
                     pass
 
 
+class QuadletStartup(unittest.TestCase):
+    """A reboot can leave the exited sidecar holding the old server's network."""
+
+    def setUp(self):
+        self.server = self.container("store", "server", "a")
+        self.sync = self.container("store-sync", "sync", "b")
+        self.calls = []
+
+    @staticmethod
+    def container(name, role, key):
+        sync = role == "sync"
+        return {
+            "Name": name, "Id": key * 64, "Image": "c" * 64,
+            "Config": {
+                "Labels": {"PODMAN_SYSTEMD_UNIT": name + ".service", "io.github.fjvbn2003.weedduet.role": role},
+                "Cmd": ["-c", "tick & exec weed filer.sync -a peer:8888"] if sync else ["server", "-dir=/data"],
+            },
+            "State": {"Status": "exited" if sync else "created", "Running": False, "Paused": False},
+            "HostConfig": {"NetworkMode": "container:" + "a" * 64 if sync else "slirp4netns", "AutoRemove": True},
+            "Mounts": [] if sync else [{"Destination": "/data"}],
+            "Dependencies": ["a" * 64] if sync else [],
+        }
+
+    def check(self, apply=True, broken=None):
+        def podman(argv, **opts):
+            self.assertEqual(argv[:3], ["podman", "--remote=false", "container"])
+            self.assertGreater(opts["timeout"], 0)
+            op, key = argv[3:]
+            self.calls.append((op, key))
+            if op == broken:
+                return subprocess.CompletedProcess(argv, 125, b"", b"storage unavailable")
+            if op == "rm":
+                self.assertEqual(key, "b" * 64)
+                self.sync = None
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+            obj = {"store": self.server, "store-sync": self.sync}[key]
+            if op == "exists":
+                return subprocess.CompletedProcess(argv, int(obj is None), b"", b"")
+            self.assertEqual(op, "inspect")
+            return subprocess.CompletedProcess(argv, 0, json.dumps([obj]).encode(), b"")
+
+        args = argparse.Namespace(name="store", remove_stopped_sync=apply)
+        with mock.patch.object(subprocess, "run", side_effect=podman), mock.patch("builtins.print"):
+            return tool["cmd_quadlet_check"](args)
+
+    def test_removes_only_the_stopped_dependency_by_id(self):
+        self.assertEqual(self.check(), 0)
+        self.assertEqual(self.check(), 0)
+        self.assertEqual([call for call in self.calls if call[0] == "rm"], [("rm", "b" * 64)])
+
+    def test_fresh_and_stopped_server_without_sync_are_left_alone(self):
+        self.sync = None
+        self.assertEqual(self.check(), 0)
+        self.server = None
+        self.assertEqual(self.check(), 0)
+        self.assertNotIn("rm", dict(self.calls))
+
+    def test_preflight_never_stops_a_live_container_or_touches_an_unrelated_one(self):
+        for field, value in (
+            (("State", "Running"), True), (("State", "Paused"), True),
+            (("State", "Status"), "running"), (("HostConfig", "AutoRemove"), False),
+            (("Config", "Labels"), {}), (("Config", "Cmd"), ["sleep", "30"]),
+            (("Config", "Labels", "PODMAN_SYSTEMD_UNIT"), "test.service"),
+            (("Config", "Labels", "io.github.fjvbn2003.weedduet.role"), "different"),
+            (("Name",), "other"), (("Id",), "a2b3"), (("Id",), None),
+        ):
+            for key in ("server", "sync"):
+                with self.subTest(key=key, field=field, value=value):
+                    self.setUp()
+                    obj = getattr(self, key)
+                    for attr in field[:-1]:
+                        obj = obj[attr]
+                    obj[field[-1]] = value
+                    with self.assertRaises(SystemExit):
+                        self.check()
+                    self.assertNotIn("rm", dict(self.calls))
+
+    def test_unknown_pair_and_failed_runtime_leave_state_intact(self):
+        for change in (
+            lambda: self.sync.update(Dependencies=[]),
+            lambda: self.sync.update(Image="d" * 64),
+            lambda: self.sync.update(Mounts=[{"Destination": "/data"}]),
+            lambda: self.sync.update(Id=self.server["Id"]),
+            lambda: self.sync["HostConfig"].update(NetworkMode="container:someone"),
+            lambda: self.server.update(Mounts=[]),
+            lambda: setattr(self, "server", None),
+        ):
+            with self.subTest(change=change):
+                self.setUp()
+                change()
+                with self.assertRaises(SystemExit):
+                    self.check()
+                self.assertNotIn("rm", dict(self.calls))
+        for broken in ("exists", "inspect", "rm"):
+            self.setUp()
+            with self.subTest(broken=broken), self.assertRaises(SystemExit):
+                self.check(broken=broken)
+            self.assertIsNotNone(self.sync)
+
+    def test_inspection_requires_explicit_cleanup(self):
+        with self.assertRaises(SystemExit):
+            self.check(apply=False)
+        self.assertNotIn("rm", dict(self.calls))
+
+
 class Shutdown(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -606,6 +711,14 @@ class LaunchSettings(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout.count("[Container]"), 2)
             self.assertIn("PartOf=weedduet.service", p.stdout)
+            first, second = p.stdout.split("# weedduet-sync.container")
+            self.assertIn("Label=io.github.fjvbn2003.weedduet.role=server", first)
+            self.assertIn("Label=io.github.fjvbn2003.weedduet.role=sync", second)
+            self.assertIn("--image-volume=ignore", second)
+            self.assertNotIn("--image-volume=ignore", first)
+            line, = [s for s in first.splitlines() if s.startswith("ExecStartPre=")]
+            self.assertEqual(shlex.split(line.split("=", 1)[1])[-4:],
+                             ["quadlet-check", "--name", "weedduet", "--remove-stopped-sync"])
             self.assertIn("PodmanArgs=--entrypoint=/bin/sh\nExec=-c ", p.stdout)
             self.assertNotIn("\nEntrypoint=", p.stdout)
             self.assertFalse(target.exists())

@@ -1518,33 +1518,109 @@ def write_private(path, text):
             os.unlink(tmp)
 
 
+UNIT_ROLE = "io.github.fjvbn2003.weedduet.role"
+
+
+def quadlet_member(name, role):
+    """Never let --replace take over an unrelated name or a running container."""
+    exists = local_podman("exists", name)
+    if exists.returncode == 1 and not exists.stderr:
+        return None
+    if exists.returncode:
+        die("cannot check the local Podman store for %s" % name, 1)
+    result = local_podman("inspect", name)
+    if result.returncode:
+        die("cannot inspect %s. Check both user units before restarting." % name, 1)
+    try:
+        info, = json.loads(result.stdout)
+        config = info["Config"]
+        labels = config["Labels"]
+        state, host = info["State"], info["HostConfig"]
+        command = config["Cmd"]
+        managed = (info["Name"] == name and re.fullmatch("[a-f0-9]{64}", info["Id"])
+                   and re.fullmatch("(sha256:)?[a-f0-9]{64}", info["Image"])
+                   and labels[UNIT_ROLE] == role and labels["PODMAN_SYSTEMD_UNIT"] == name + ".service"
+                   and host["AutoRemove"] is True and isinstance(command, list))
+        stopped = (state["Status"] in ("exited", "stopped", "created", "configured")
+                   and state["Running"] is False and state["Paused"] is False)
+        if role == "server":
+            expected = (command[:2] == ["server", "-dir=/data"]
+                        and any(m["Destination"] == "/data" for m in info["Mounts"]))
+        else:
+            expected = (info["Mounts"] == [] and not host.get("Binds")
+                        and len(command) == 2 and command[0] == "-c" and isinstance(command[1], str)
+                        and " & exec weed filer.sync " in command[1])
+        if managed and stopped and expected:
+            return info
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    die("cannot confirm %s is a stopped weedduet Quadlet %s. Inspect both units and mounts." % (name, role), 1)
+
+
+def local_podman(operation, target):
+    try:
+        return subprocess.run(["podman", "--remote=false", "container", operation, target],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    except (OSError, subprocess.TimeoutExpired):
+        die("cannot confirm local Podman %s for %s. Inspect both user units." % (operation, target), 1)
+
+
+def cmd_quadlet_check(args):
+    """An exited sync can still hold the previous server's network namespace."""
+    server = quadlet_member(args.name, "server")
+    sync = quadlet_member(args.name + "-sync", "sync")
+    if sync is None:
+        return 0
+    if (server is None or sync["Id"] == server["Id"] or sync["Image"] != server["Image"]
+            or sync.get("Dependencies") != [server["Id"]]
+            or sync["HostConfig"].get("NetworkMode") != "container:" + server["Id"]):
+        die("cannot confirm the dependency on %s. Inspect both units before restarting." % args.name, 1)
+    if not args.remove_stopped_sync:
+        die("stopped sync %s still depends on %s. Review the pair before starting the units."
+            % (sync["Id"][:12], server["Id"][:12]), 1)
+    # By ID, without force, --depend or --volumes. A changed name must never redirect this removal.
+    if local_podman("rm", sync["Id"]).returncode:
+        die("cannot remove the stopped sync. Check its state and dependencies before restarting.", 1)
+    print("Removed stopped sync %s for %s." % (sync["Id"][:12], args.name))
+    return 0
+
+
+def unit_path(path):
+    if not re.fullmatch(r"/[\w .@/+-]+", path):
+        die("install Python and weedduet at plain absolute paths before generating the user unit")
+    return '"' + path + '"'
+
+
 def cmd_quadlet(args):
     """Write Podman Quadlet units for this node (systemd starts them at boot)."""
     name = args.name
     nets = "".join("Network=%s\n" % n for n in args.network or [])
     pubs = "".join("PublishPort=%s\n" % p for p in publishes(args))
     vol = "%s:/data%s" % (args.data, ":Z" if args.data.startswith("/") else "")
+    executable, script = os.path.realpath(sys.executable), os.path.realpath(__file__)
     checks = ""
     if args.s3_config:
         vol += "\nVolume=" + s3_volume(args)
-        executable, script = os.path.realpath(sys.executable), os.path.realpath(__file__)
         if not all(re.fullmatch(r"/[A-Za-z0-9._/@+-]+", p) for p in (script, executable)):
             die("install Python and weedduet at plain absolute paths before generating the user unit")
         command = "%s %s s3-check --s3-config %s --s3-access %s --expect-sha256 %s" % (
             executable, script, args.s3_config, args.s3_access, args.policy_digest)
         checks = "ExecStartPre=" + command + "\nExecStartPost=" + command + " --probe %s:%d\n" % s3_bindings(args)
+    checks += "ExecStartPre=%s -IB %s quadlet-check --name %s --remove-stopped-sync\n" % (
+        unit_path(executable), unit_path(script), name)
     server = (
         "# Written by weedduet %s. One SeaweedFS server for this node.\n"
         "[Unit]\nDescription=weedduet SeaweedFS (%s)\n\n"
-        "[Container]\nContainerName=%s\nImage=%s\n%s%sVolume=%s\nExec=%s\n\n"
-        "[Service]\n%sRestart=always\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
-        % (VERSION, name, name, args.image, nets, pubs, vol, " ".join(server_args(args)), checks))
+        "[Container]\nContainerName=%s\nImage=%s\nLabel=%s=server\n%s%sVolume=%s\nExec=%s\n\n"
+        "[Service]\n%sRestart=always\nRestartSec=5\nTimeoutStartSec=300\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n"
+        % (VERSION, name, name, args.image, UNIT_ROLE, nets, pubs, vol, " ".join(server_args(args)), checks))
     sync = (
         "# Written by weedduet %s. Pulls the peer's changes into this node.\n"
         "[Unit]\nDescription=weedduet sync from %s (%s)\nRequires=%s.service\nAfter=%s.service\nPartOf=%s.service\n\n"
-        "[Container]\nContainerName=%s-sync\nImage=%s\nNetwork=container:%s\nPodmanArgs=--entrypoint=/bin/sh\nExec=-c %s\n\n"
+        "[Container]\nContainerName=%s-sync\nImage=%s\nLabel=%s=sync\nNetwork=container:%s\n"
+        "PodmanArgs=--image-volume=ignore\nPodmanArgs=--entrypoint=/bin/sh\nExec=-c %s\n\n"
         "[Service]\nRestart=always\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
-        % (VERSION, peer_addr(args.peer), name, name, name, name, name, args.image, name,
+        % (VERSION, peer_addr(args.peer), name, name, name, name, name, args.image, UNIT_ROLE, name,
            '"' + sync_script(args, "%%s").replace("\\", "\\\\").replace('"', '\\"') + '"'))
     out = os.path.expanduser(args.out)
     if args.dry_run:
@@ -1810,6 +1886,13 @@ def main():
     p.add_argument("--runtime", default=os.environ.get("WEEDDUET_RUNTIME", "podman"), choices=["podman", "docker"])
     p.set_defaults(fn=cmd_down)
 
+    p = sub.add_parser("quadlet-check", help="check local Podman containers before a Quadlet start",
+                       allow_abbrev=False)
+    p.add_argument("--name", required=True, help="server container name")
+    p.add_argument("--remove-stopped-sync", action="store_true",
+                   help="remove only the verified stopped sync holding this stopped server's network")
+    p.set_defaults(fn=cmd_quadlet_check)
+
     p = sub.add_parser("quadlet", help="write Podman Quadlet units for this node")
     node(p)
     p.add_argument("--out", default="~/.config/containers/systemd")
@@ -1960,7 +2043,7 @@ def main():
         ap.print_help()
         return 2
     mutating = args.apply if args.cmd == "restore-missing" else not getattr(args, "dry_run", False)
-    if args.cmd in ("up", "down", "quadlet", "repair", "restore-missing") and mutating:
+    if args.cmd in ("up", "down", "quadlet", "quadlet-check", "repair", "restore-missing") and mutating:
         if args.cmd in ("repair", "restore-missing"):
             key = repr(sorted(endpoint_id(u) for u in urls(args)))
         else:

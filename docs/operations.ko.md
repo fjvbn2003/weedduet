@@ -104,6 +104,45 @@ bin/weedduet check
 이 확인 기능이 없는 이전 버전으로 만든 노드도 같은 명령으로 복구합니다.
 Quadlet 유닛은 서버와 함께 동기화 서비스도 재시작합니다.
 
+### 재부팅 후 dependent containers 오류가 날 때
+
+Ubuntu 24.04에서 rootless Podman 4.9.3을 쓰던 B를 재부팅했을 때 서버는 `created`,
+`weedduet-sync`는 `exited`였습니다. 동기화 컨테이너는 이미 종료됐는데도 이전
+서버의 네트워크를 참조하고 있었습니다. 이 때문에 Podman이 서버를 교체하지 못했습니다.
+재부팅 직전에 서비스를 하나씩 다시 시작했을 때는 두 곳 모두 정상으로 돌아왔습니다.
+
+쓰기를 차단한 채 서비스를 실행한 계정으로 확인하세요. 이름을 바꿔 설치했다면
+실제 유닛과 컨테이너 이름을 넣으세요.
+
+```sh
+systemctl --user status weedduet.service weedduet-sync.service
+journalctl --user -b -u weedduet.service -u weedduet-sync.service
+podman --remote=false ps -a --format '{{.Names}} {{.Status}}'
+bin/weedduet quadlet-check --name weedduet
+```
+
+마지막 명령은 **시작하기 전에** 두 이름을 쓸 수 있는지 확인합니다. 컨테이너를
+멈추거나 지우지 않습니다. 이미 실행 중인 컨테이너가 있으면 검사를 통과하지
+못합니다. 평소 복제 상태를 볼 때는 `check --json`을 쓰세요.
+
+이번 버전으로 유닛을 **둘 다** 만들면 서버의 `ExecStartPre`에서
+`quadlet-check --remove-stopped-sync`를 실행합니다. 두 컨테이너가 멈춰 있고
+역할과 유닛 라벨, 명령, 이미지가 맞는지 봅니다. 동기화 컨테이너에 마운트가 없고
+바로 그 서버의 네트워크를 참조할 때만 전체 ID로 동기화 컨테이너를 지웁니다.
+동기화에는 별도 저장소가 필요 없어 이 유닛에서만
+[이미지의 볼륨 설정을 무시합니다](https://docs.podman.io/en/v4.9.3/markdown/podman-run.1.html).
+이 검사는 서버를 지우지 않고 [Podman](https://docs.podman.io/en/v4.9.3/markdown/podman-rm.1.html)에
+강제 삭제나 볼륨 삭제 옵션도 넘기지 않습니다.
+
+유닛을 만들 때 쓴 실행 파일과 Python은 같은 경로에 두세요. 두 이름은 한 서비스
+계정에서만 사용하고 시작 도중에 다른 명령으로 컨테이너를 바꾸지 마세요.
+예전 유닛에는 역할 라벨이 없습니다. 예전 컨테이너가 남아 있다면 **여기서 멈추세요**.
+로그를 보존하고 저장소 연결과 두 컨테이너의 소유자를 확인하세요.
+운영자가 기존 유닛으로 서비스를 중지하고 볼륨을 보존합니다. 두 이름을 다시
+쓸 수 있게 되면 원래 저장 경로와 상대 주소로 유닛 두 개를 다시 만들고 systemd에
+반영한 뒤 둘 다 시작합니다. 트래픽을 열기 전에는 양쪽 하트비트가 갱신되는지 보고
+쓰기를 멈춘 상태에서 파일 목록과 내용을 대조하세요.
+
 ## 토픽 디렉터리 비교
 
 한쪽 파일 서버만 내부 메타데이터 로그를 기록하면 `/topics`가 그쪽에만 있을 수

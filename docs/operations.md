@@ -105,6 +105,45 @@ bin/weedduet check
 The same command recovers a node created by a version without this check.
 Quadlet units restart the sync service with the server.
 
+### Podman reports a dependent container after reboot
+
+On Ubuntu 24.04 with rootless Podman 4.9.3, we found the server in `created`
+and `weedduet-sync` in `exited`. The stopped sync still referred to the old
+server's network. Podman refused to replace the server. Both services had
+passed a normal restart before we rebooted the host.
+
+Keep writes isolated. Run these checks as the service account. Use the names
+you set when generating the units.
+
+```sh
+systemctl --user status weedduet.service weedduet-sync.service
+journalctl --user -b -u weedduet.service -u weedduet-sync.service
+podman --remote=false ps -a --format '{{.Names}} {{.Status}}'
+bin/weedduet quadlet-check --name weedduet
+```
+
+The last command checks whether the names are clear for a **start**. It does
+not stop or remove anything. A running service fails this check by design.
+Use `check --json` to monitor an active pair.
+
+When you generate **both** units with this version, the server's `ExecStartPre`
+runs `quadlet-check --remove-stopped-sync`. It can remove a stopped sync by
+its full container ID only when both stopped containers have the expected
+roles, unit labels, commands and image, and the sync has no mounts and depends
+on this exact server. The sync shares the server's network. It needs no
+storage, so its unit [ignores image volumes](https://docs.podman.io/en/v4.9.3/markdown/podman-run.1.html).
+The check never removes the server or passes force or volume deletion flags to
+[Podman](https://docs.podman.io/en/v4.9.3/markdown/podman-rm.1.html).
+
+Keep the generating CLI and Python interpreter at their original paths.
+Reserve both names for one service account and avoid concurrent runtime changes.
+Older units lack the role labels. If old containers remain, **stop here**.
+Save the journal and inspect the data mounts and both owners. Arrange a
+supervised stop with the original units and preserve the volumes. Once the
+names are free, regenerate both files with the original storage and peer
+settings, reload systemd and start both units. Confirm both heartbeat sources
+and compare the trees with writers paused before restoring traffic.
+
 ## Comparing topics
 
 If just one filer has written its first local metadata log, the directory
