@@ -1,6 +1,6 @@
 # weedduet
 
-[English](README.md) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
+[English](README.md) · [그림으로 보기](#하트비트가-돌아온-뒤에도-빠진-파일-28개) · [빠른 시작](#빠른-시작) · [모니터링과 복구](docs/operations.ko.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [기여 안내](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
 **두 사업장에 SeaweedFS 파일을 한 벌씩 두고, 연결이 끊겨도 로컬에서 읽습니다.**
 [S3 쓰기 권한](docs/s3.ko.md)을 한쪽에만 주고, 장애 후 두 사본을 바이트 단위로
@@ -9,7 +9,7 @@
 
 [하트비트가 정상인데 파일 100개 중 28개가 없었던 실험](https://fjvbn2003.github.io/duet-lab/cases/ko/weedduet.html). 파일 본문 전송을 의도적으로 끊었습니다. 양쪽 사본을 보존하고 독립된 기록과 실제 본문을 대조한 뒤 복구를 결정하세요. [전송 중단 재현 절차](test/results/partial-transfer.md)를 확인하세요. [설치 없이 재생](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs&lang=ko).
 
-## B는 언제 A보다 뒤처졌나요?
+## 두 서버가 응답해도 늦어지는 하트비트
 
 `main`에서 **Code → Download ZIP**을 선택하고 압축을 푼 `weedduet-main` 폴더에서 실행하세요. Git으로 받았다면 저장소 최상위 폴더를 사용하세요.
 
@@ -28,7 +28,15 @@ weedduet  기록 재생
 재연결  A=v2  B=v2  검사 통과
 ```
 
-두 서버는 관측 요청에 응답했지만 서로의 하트비트는 제때 도착하지 않았습니다. 복구 전에는 쓰기를 멈추고 신뢰할 수 있는 목록의 검증값과 실제 파일 내용을 대조하세요. 마지막 줄에서 일치를 확인한 범위는 표본 한 건입니다.
+관측 요청에는 두 서버 모두 응답했지만 하트비트는 늦었습니다. 재연결 뒤에 대조한 파일은 한 개입니다. 복구 전에 쓰기를 멈추고 보관한 파일 목록과 실제 내용을 대조하세요.
+
+### 하트비트가 돌아온 뒤에도 빠진 파일 28개
+
+[![B의 파일 100개 중 A에 도착한 본문은 72개입니다. 양쪽 하트비트는 계속 갱신됩니다.](docs/recovery.ko.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=weedduet&lang=ko&step=1)
+
+위 실험에서는 하트비트가 늦었습니다. 아래 실험에서는 B에서 A로 파일을 보냈고, 하트비트가 돌아온 뒤에도 A에는 100개 중 72개만 있었습니다. 쓰기와 동기화를 멈춘 뒤 빠진 경로와 파일 내용을 별도 목록과 대조했습니다.
+
+[직접 조작하기](https://fjvbn2003.github.io/duet-lab/flow.html?tool=weedduet&lang=ko&step=1) · [짧은 GIF 보기](https://fjvbn2003.github.io/duet-lab/animations/weedduet.ko.gif) · [복구 전 확인 순서](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions-KO)
 
 ## 배포 전 확인 사항
 

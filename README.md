@@ -1,6 +1,6 @@
 # weedduet
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
+[한국어](README.ko.md) · [Illustrated drill](#28-files-missing-after-heartbeats-resumed) · [Quick start](#quick-start) · [Monitoring and recovery](docs/operations.md) · [Wiki](https://github.com/fjvbn2003/weedduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [![CI](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fjvbn2003/weedduet/actions/workflows/ci.yml)
 
 **Keep files readable at two sites with SeaweedFS.** Give one site
 [S3 write access](docs/s3.md). After an outage, compare file contents,
@@ -9,7 +9,7 @@ with rootless Podman or Docker.
 
 [Healthy heartbeats, 28 of 100 files missing](https://fjvbn2003.github.io/duet-lab/cases/weedduet.html). We interrupted file transfers in a controlled trial. Preserve both copies and compare file bodies with an independent record before approving a repair. [Reproduce the controlled interruption](test/results/partial-transfer.md). [Replay the outage](https://fjvbn2003.github.io/duet-lab/?engine=seaweedfs).
 
-## When did B fall behind A?
+## Both sites reply while the heartbeat stalls
 
 On `main`, choose **Code → Download ZIP**. Open the extracted `weedduet-main` directory or the root of your clone.
 
@@ -28,7 +28,15 @@ partitioned  A=v2  B=v1  heartbeat_stale
 reconnected  A=v2  B=v2  check passed
 ```
 
-Both sites answered the observer during the interruption. The heartbeat was stale. Pause writes before repair and compare the file bodies against a trusted inventory. The last line confirms that one sample matched.
+Both sites answered the observer, but the heartbeat was stale. The final check covers one file. Pause writes and compare the file bodies with a trusted inventory before a repair.
+
+### 28 files missing after heartbeats resumed
+
+[![B holds 100 files. Only 72 bodies reached A even though heartbeats advanced.](docs/recovery.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=weedduet&lang=en&step=1)
+
+The replay shows a stale heartbeat. In this separate test, files travelled from B to A. Both heartbeats advanced, yet A had only 72 of 100 files. We paused writes and sync, then checked paths and contents against an independent inventory.
+
+[Interactive walkthrough](https://fjvbn2003.github.io/duet-lab/flow.html?tool=weedduet&lang=en&step=1) · [Watch the GIF](https://fjvbn2003.github.io/duet-lab/animations/weedduet.gif) · [Recovery checklist](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions)
 
 ## Before you deploy
 
