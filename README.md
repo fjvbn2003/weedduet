@@ -125,6 +125,28 @@ on a fresh pair. Both commands write only synthetic fixtures on new test sites.
 
 ## Tested with
 
+**Why did the error code change?** The replay near the top
+of this page shows `heartbeat_stale`. In the [Ubuntu trial](test/results/ubuntu/two-guest.json)
+the check on A could not reach B at all, so it reported `b_unavailable`.
+Reading each local copy showed `v2` on A and `v1` on B. A successful read on
+one host tells you little about the file on the other.
+
+In the [restart test](test/results/ubuntu/rolling-reboot.json) we checked
+that restarting each server also replaced its sync container. After each
+guest reboot we read the file on both sides before writing the next version.
+
+A normal restart missed [a problem on the first reboot](test/results/ubuntu/quadlet-start.json).
+On B, a stopped sync container still referenced the old server. If Podman
+[reports a dependent container](docs/operations.md#podman-reports-a-dependent-container-after-reboot),
+check which service owns it. Older units lack the labels the new check
+needs. Regenerate both units together. Leave Python and the CLI at the paths
+used to generate them.
+
+Both servers exited with **137** during cleanup. After we changed the Podman
+stop limit from 10 to 60 seconds and the systemd limit from 60 to 90,
+[the server exit code](docs/operations.md#did-seaweedfs-finish-shutting-down)
+was zero on each host.
+
 Status: experimental (0.1.0). Every run below is `test/scenarios.sh` with both
 nodes as containers on **one** machine. A separate [two-VM trial](test/results/operations.md)
 kept both filers reachable from a third VM, broke the replication link and

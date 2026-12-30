@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="456" viewBox="0 0 680 456" lang="ko" role="img" aria-labelledby="title desc">
+<title id="title">왜 10초 만에 강제 종료됐을까?</title>
+<desc id="desc">예전에는 systemd가 60초를 줘도 Podman이 10초 뒤 서버를 강제 종료했다. 지금은 Podman 60초, systemd 90초다. 두 노드에서 각각 두 번 시험해 종료 코드 0을 확인했다.</desc>
+<rect width="680" height="456" fill="#f4f8fc"/>
+<g font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="23" font-weight="600" fill="#102b46">
+<text x="28" y="43" font-size="32" font-weight="775" text-anchor="start" fill="#102b46">왜 10초 만에 강제 종료됐을까?</text>
+<text x="28" y="80" font-size="21" font-weight="500" text-anchor="start" fill="#45617b">Podman과 systemd의 종료 대기 시간</text>
+<path d="M185 123V334" fill="none" stroke="#b2c6d6" stroke-width="1.4" stroke-dasharray="3 5"/>
+<text x="185" y="111" font-size="19" font-weight="570" text-anchor="middle" fill="#45617b">0초</text>
+<path d="M235 123V334" fill="none" stroke="#b2c6d6" stroke-width="1.4" stroke-dasharray="3 5"/>
+<text x="235" y="111" font-size="19" font-weight="570" text-anchor="middle" fill="#45617b">10초</text>
+<path d="M335 123V334" fill="none" stroke="#b2c6d6" stroke-width="1.4" stroke-dasharray="3 5"/>
+<text x="335" y="111" font-size="19" font-weight="570" text-anchor="middle" fill="#45617b">30초</text>
+<path d="M485 123V334" fill="none" stroke="#b2c6d6" stroke-width="1.4" stroke-dasharray="3 5"/>
+<text x="485" y="111" font-size="19" font-weight="570" text-anchor="middle" fill="#45617b">60초</text>
+<path d="M635 123V334" fill="none" stroke="#b2c6d6" stroke-width="1.4" stroke-dasharray="3 5"/>
+<text x="635" y="111" font-size="19" font-weight="570" text-anchor="middle" fill="#45617b">90초</text>
+<text x="28" y="156" font-size="21" font-weight="760" text-anchor="start" fill="#9e3412">이전</text>
+<text x="168" y="156" font-size="22" font-weight="550" text-anchor="end" fill="#102b46">Podman</text>
+<path d="M185 149H235" fill="none" stroke="#9e3412" stroke-width="8"/>
+<path d="M227 140l16 18m0 -18l-16 18" fill="none" stroke="#9e3412" stroke-width="5" stroke-linecap="round"/>
+<rect x="252" y="132" width="295" height="34" fill="#f4f8fc"/>
+<text x="255" y="157" font-size="22" font-weight="710" text-anchor="start" fill="#9e3412">SIGKILL로 종료 · 코드 137</text>
+<text x="28" y="261" font-size="21" font-weight="760" text-anchor="start" fill="#006c60">현재</text>
+<text x="168" y="261" font-size="22" font-weight="550" text-anchor="end" fill="#102b46">Podman</text>
+<path d="M185 254H485" fill="none" stroke="#006c60" stroke-width="8"/>
+<path d="M485 242v24" fill="none" stroke="#006c60" stroke-width="5"/>
+<text x="168" y="201" font-size="22" font-weight="550" text-anchor="end" fill="#102b46">systemd</text>
+<path d="M185 194H485" fill="none" stroke="#436783" stroke-width="8"/>
+<path d="M485 182v24" fill="none" stroke="#436783" stroke-width="5"/>
+<text x="168" y="306" font-size="22" font-weight="550" text-anchor="end" fill="#102b46">systemd</text>
+<path d="M185 299H635" fill="none" stroke="#006c60" stroke-width="8"/>
+<path d="M635 287v24" fill="none" stroke="#006c60" stroke-width="5"/>
+<path d="M26 224H654" fill="none" stroke="#b2c6d6" stroke-width="1.5"/>
+<path d="M0 350H680V456H0Z" fill="#102b46"/>
+<text x="27" y="388" font-size="24" font-weight="700" text-anchor="start" fill="#fff">변경 후 두 번씩 측정 · 네 번 모두 종료 코드 0</text>
+<text x="28" y="431" font-size="26" font-weight="790" text-anchor="start" fill="#88ecd9">A</text>
+<text x="65" y="431" font-size="26" font-weight="550" text-anchor="start" fill="#fff">29.3초  /  10.4초</text>
+<text x="338" y="431" font-size="26" font-weight="790" text-anchor="start" fill="#88ecd9">B</text>
+<text x="375" y="431" font-size="26" font-weight="550" text-anchor="start" fill="#fff">15.3초  /  12.4초</text>
+</g>
+</svg>

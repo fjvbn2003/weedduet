@@ -89,6 +89,17 @@ returned zero, but the server exited with **137**. The journal explained why.
 Podman sent SIGKILL after ten seconds. The service still had time left on
 its own timer.
 
+![Podman now allows 60 seconds instead of 10. The systemd limit went from 60 to 90 seconds.](stop-windows.svg)
+
+We [timed the stop command](../test/results/ubuntu/quadlet-start.json) twice
+per host with the server running on its own. It took 29.3 and 10.4 seconds on
+A, 15.3 and 12.4 seconds on B. We could still read the file for order 42
+after restarting each server.
+
+With sync enabled, we rebooted each guest in turn and measured another stop.
+A took 10.6 seconds. **B took 47.4 seconds.** Both servers exited with code 0.
+Before scheduling maintenance, time a stop with a similar data set and I/O load.
+
 Check this **before** starting the service again. Use the name from your
 `.container` file in place of `weedduet`.
 
@@ -114,6 +125,35 @@ returns 1 and keeps the container, even on a second attempt. Save the
 container ID, mount details and logs. Check which data belongs to this node
 before removing anything. A different server called `weedduet-sync` is
 never a valid substitute for the sync process.
+
+### The sync service keeps restarting just after boot
+
+Read the counter with `systemctl --user show weedduet-sync.service -p NRestarts`.
+Our [journal counts](../test/results/ubuntu/quadlet-start.json) showed five restarts
+on A and four on B. Each time, the local filer refused a
+`GetFilerConfiguration` call before sync could reach the peer.
+
+Both `up` and newly generated Quadlet units now check ports 8888 and 18888 on
+`127.0.0.1` in the shared network namespace before starting sync. A failed check
+adds a two-second pause, up to 30 pauses plus the checks themselves. If the
+image has no `nc` or the wait runs out, `weed filer.sync` starts so its own
+diagnostics can reach the logs. Heartbeats begin only after this wait.
+
+We [rebooted B, then A](../test/results/ubuntu/rolling-reboot.json) again.
+Neither journal showed a refused local connection or a sync restart. After reading the new boot
+ID over SSH, we started the file check. **The last two columns share a start time.**
+
+| VM rebooted | Reboot prep to SSH | Old value on both | New value verified |
+| --- | ---: | ---: | ---: |
+| B | 166.1 s | 108.4 s (`v2`) | 109.5 s (`v3`) |
+| A | 41.6 s | 25.5 s (`v3`) | 25.9 s (`v4`) |
+
+We waited for the health check to pass before reading from both guests.
+For B, the 108.4 s includes that wait and the read. The file might have
+been readable sooner.
+
+An open port tells you little about replication. Check both directions
+with `check --json`, then compare the files you need with `verify`.
 
 ## When the server container restarts
 

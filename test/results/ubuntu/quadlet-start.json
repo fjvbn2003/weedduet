@@ -1,0 +1,246 @@
+{
+  "tool": "weedduet",
+  "runtime": "rootless Podman 4.9.3",
+  "os": "Ubuntu 24.04.5 LTS",
+  "source": "972a1d9e90105c849633e6a581f2405db1ec4bb3",
+  "previous": {
+    "source": "a6186a6c7458059700f699bc32e99f5d90cd8906",
+    "server": "created",
+    "sync": "exited",
+    "server_unit": "failed",
+    "reason": "dependent containers",
+    "service_restart_before_reboot_passed": true,
+    "automatic_role_change": false
+  },
+  "checks": {
+    "version": "3ed3ebf7b9a7f02b1489d5579677b7b52024f9772149dea30f4d432eab585b07",
+    "guests": 2,
+    "cases": {
+      "legacy": {
+        "server": "created",
+        "sync": "created",
+        "mount_count": 1,
+        "replacement_blocked": true,
+        "inspection_read_only": true,
+        "stopped_sync_removed": false,
+        "refused": true,
+        "server_untouched": true,
+        "marker_unchanged": true
+      },
+      "mount": {
+        "server": "created",
+        "sync": "created",
+        "mount_count": 1,
+        "replacement_blocked": true,
+        "inspection_read_only": true,
+        "stopped_sync_removed": false,
+        "refused": true,
+        "server_untouched": true,
+        "marker_unchanged": true
+      },
+      "managed": {
+        "server": "created",
+        "sync": "created",
+        "mount_count": 0,
+        "replacement_blocked": true,
+        "inspection_read_only": true,
+        "stopped_sync_removed": true,
+        "retry_noop": true,
+        "server_untouched": true,
+        "marker_unchanged": true
+      }
+    },
+    "observed_at": "2026-12-30T13:39:23+00:00"
+  },
+  "shutdown": {
+    "version": "3ed3ebf7b9a7f02b1489d5579677b7b52024f9772149dea30f4d432eab585b07",
+    "previous": {
+      "source": "1d3b37d0ddf82cffecb37350bdae2ae5a8d21d57",
+      "version": "545f358fa1e749f88fba97b9ab3b5fe54a4aef702ec602b0b0bc8b603fc39afd",
+      "systemd_timeout": 60,
+      "server_timeout": 10,
+      "server_exit": {
+        "a": 137,
+        "b": 137
+      },
+      "signal_timeout": true,
+      "standalone": {
+        "a": {
+          "stop1": {
+            "systemctl_exit": 0,
+            "ms": 10292,
+            "signal_timeout": true,
+            "server_timeout": 10,
+            "status": "exit-code",
+            "exit": 137,
+            "state": "failed",
+            "readback": true
+          }
+        },
+        "b": {
+          "stop1": {
+            "systemctl_exit": 0,
+            "ms": 14126,
+            "signal_timeout": true,
+            "server_timeout": 10,
+            "status": "exit-code",
+            "exit": 137,
+            "state": "failed",
+            "readback": true
+          }
+        }
+      },
+      "observed_at": "2026-12-30T13:38:57+00:00"
+    },
+    "observed_at": {
+      "single": "2026-12-30T13:42:18+00:00",
+      "paired": "2026-12-30T13:55:52+00:00",
+      "forced": "2026-12-30T13:40:16+00:00"
+    },
+    "units": {
+      "ms": "elapsed milliseconds for systemctl --user stop",
+      "systemd_timeout": "seconds",
+      "server_timeout": "seconds"
+    },
+    "guests": {
+      "a": {
+        "stop1": {
+          "ms": 29303,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "readback": true
+        },
+        "stop2": {
+          "ms": 10357,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "readback": true
+        },
+        "paired": {
+          "ms": 10616,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "systemctl_exit": 0,
+          "systemd_timeout": 90,
+          "starts_logged": 3,
+          "stop_requests_logged": 3,
+          "stops_logged": 2
+        },
+        "forced_exit": {
+          "wrong_role_refused": true,
+          "wrong_role_readback": true,
+          "exit": 137,
+          "down_exit_codes": [
+            1,
+            1
+          ],
+          "same_server": true,
+          "volume_kept": true
+        }
+      },
+      "b": {
+        "stop1": {
+          "ms": 15258,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "readback": true
+        },
+        "stop2": {
+          "ms": 12420,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "readback": true
+        },
+        "paired": {
+          "ms": 47444,
+          "signal_timeout": false,
+          "server_timeout": 60,
+          "status": "success",
+          "exit": 0,
+          "state": "inactive",
+          "systemctl_exit": 0,
+          "systemd_timeout": 90,
+          "starts_logged": 3,
+          "stop_requests_logged": 2,
+          "stops_logged": 2
+        },
+        "forced_exit": {
+          "wrong_role_refused": true,
+          "wrong_role_readback": true,
+          "exit": 137,
+          "down_exit_codes": [
+            1,
+            1
+          ],
+          "same_server": true,
+          "volume_kept": true
+        }
+      }
+    }
+  },
+  "local_start": {
+    "version": "3ed3ebf7b9a7f02b1489d5579677b7b52024f9772149dea30f4d432eab585b07",
+    "observed": "2026-12-30T13:55:55+00:00",
+    "guests": {
+      "a": {
+        "restarts": 0,
+        "activation_lines": 1,
+        "source_error": 0,
+        "local_error": 0,
+        "refused_local": 0,
+        "failed": 0
+      },
+      "b": {
+        "restarts": 0,
+        "activation_lines": 1,
+        "source_error": 0,
+        "local_error": 0,
+        "refused_local": 0,
+        "failed": 0
+      }
+    },
+    "previous": {
+      "version": "5371515ea3ec7b99c332906da15acd3d30096f1f577505fc0bee0ab698c95530",
+      "source": "12e60f0236ce501d5a65dc4e362cca825de83d78",
+      "observed": "2026-12-30T13:37:01+00:00",
+      "guests": {
+        "a": {
+          "restarts": 5,
+          "activation_lines": 6,
+          "source_error": 0,
+          "local_error": 5,
+          "refused_local": 5,
+          "failed": 0
+        },
+        "b": {
+          "restarts": 4,
+          "activation_lines": 5,
+          "source_error": 0,
+          "local_error": 4,
+          "refused_local": 4,
+          "failed": 0
+        }
+      }
+    },
+    "scope": "Sync unit in the journal of each guest after its own reboot",
+    "activation_lines": "Count of Started messages",
+    "restarts": "Count of Scheduled restart job messages",
+    "local_error": "Count of local GetFilerConfiguration errors during sync startup",
+    "refused_local": "Local errors that reported connection refused"
+  }
+}
