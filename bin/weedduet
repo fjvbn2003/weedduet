@@ -498,8 +498,14 @@ def read_entry(base, path, timeout=30):
         return None
     try:
         e = json.loads(body.decode("utf-8")) if st == 200 else None
-        if e["FullPath"] == path and type(e["Mode"]) is int and type(e.get("TtlSec", 0)) is int:
-            return e
+        if e["FullPath"] != path or "Mode" not in e:
+            raise ValueError
+        if any(type(e.get(k, 0)) is not int or not 0 <= e.get(k, 0) < 2 ** 32
+               for k in ("Mode", "Uid", "Gid", "TtlSec")):
+            raise ValueError
+        if not isinstance(e.get("Mime", ""), str) or e.get("Extended") is not None and not isinstance(e["Extended"], dict):
+            raise ValueError
+        return e
     except (ValueError, KeyError, TypeError):
         pass
     raise OSError("cannot read the metadata of %s%s: HTTP %s" % (base, path, st))
@@ -519,20 +525,31 @@ def copy_request(e, root):
     def is_plain(value):
         return value == value.strip() and not re.search(b"[\0\r\n]", value)
 
+    if not root or not root["Mode"] & MODE_DIR:
+        raise OSError("cannot confirm the owner and group of the target root")
+
     # Bytes, because http.client cannot send text outside Latin-1.
     mime = entry_fields(e)["Mime"].encode("utf-8")
     headers, tags, refused = {"Content-Type": mime}, [], []
     if not is_plain(mime):
         refused.append("Mime")
     for name, value in sorted((e.get("Extended") or {}).items()):
-        value = base64.b64decode(value or "")
         if name in NOT_COPIED:
+            continue
+        try:
+            decoded = base64.b64decode(value, validate=True)
+            if base64.b64encode(decoded).decode("ascii") != value:
+                raise ValueError
+            value = decoded
+        except (ValueError, TypeError):
+            refused.append(name)
             continue
         plain = is_plain(value)
         tag = name[len(TAG_PREFIX):]
-        if name.startswith(TAG_PREFIX) and plain and not re.search("[&=]", tag) and not re.search(b"[&=]", value):
+        if (name.startswith(TAG_PREFIX) and tag and is_plain(tag.encode("utf-8")) and plain
+                and not re.search("[&=]", tag) and not re.search(b"[&=]", value)):
             tags.append(tag.encode("utf-8") + b"=" + value)
-        elif plain and (name in SENT_HEADERS or re.match(r"(Seaweed|X-Amz-Meta)-[!-9;-~]+$", name)
+        elif plain and (name in SENT_HEADERS or re.fullmatch(r"(Seaweed|X-Amz-Meta)-[!#$%&'*+.^_`|~0-9A-Za-z-]+", name)
                         and name == "-".join(w.capitalize() for w in name.split("-"))):
             headers[name] = value
         else:
@@ -542,7 +559,7 @@ def copy_request(e, root):
     if e["Mode"] & ~0o7777:
         refused.append("Mode")
     # A filer gives new files its own user and group, the same as on its root directory.
-    refused.extend(k for k in ("Uid", "Gid") if root and (e.get(k) or 0) != (root.get(k) or 0))
+    refused.extend(k for k in ("Uid", "Gid") if e.get(k, 0) != root.get(k, 0))
     query = "?mode=%04o" % (e["Mode"] & 0o7777)
     if e.get("TtlSec"):
         # The filer accepts a count up to 255 and a unit. It takes 300d as 44d, but 10M is right.

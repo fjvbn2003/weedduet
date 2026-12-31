@@ -85,6 +85,13 @@ leaves that file as it is. `filer.sync` or the next repair would carry the
 poorer copy back to the complete one. After each copy it compares the
 metadata of both files and reports a difference as a failure.
 
+Suppose `a.pdf` passes the checks but the filer returns an unreadable
+attribute for `b.pdf`. `restore-missing --apply` checks both entries
+before the first upload. Look for `CANNOT COPY` next to `b.pdf`. Check the
+original attributes and the target root's owner and group before you
+retry. A later failure during the transfer can still leave a partial copy.
+Read the number of confirmed copies and check both trees.
+
 These files are refused:
 
 - a file whose owner or group is not the user that the target filer runs

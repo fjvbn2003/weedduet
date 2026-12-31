@@ -71,6 +71,8 @@ class Filer(http.server.BaseHTTPRequestHandler):
         if self.path.endswith("?metadata=true"):
             entry = next((e for e in self.server.listing["Entries"] or []
                           if e["FullPath"] == self.path.split("?")[0]), None)
+            if self.path == "/?metadata=true":
+                entry = {"FullPath": "/", "Mode": 1 << 31 | 0o755}
             self.send_response(200 if entry else 404)
             self.end_headers()
             self.wfile.write(json.dumps(dict({"Mode": 0o660}, **entry)).encode() if entry else b"")

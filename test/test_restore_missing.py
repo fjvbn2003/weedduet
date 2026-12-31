@@ -59,6 +59,9 @@ class Filer(http.server.BaseHTTPRequestHandler):
             self.reply(200, json.dumps(listing).encode())
             return
         if self.path == "/?metadata=true":
+            if getattr(target, "no_root", False):
+                self.reply(404)
+                return
             self.reply(200, json.dumps(dict({"FullPath": "/", "Mode": 1 << 31 | 0o755}, **target.root)).encode())
             return
         if self.path.endswith("?metadata=true"):
@@ -197,6 +200,37 @@ class RestoreMissing(unittest.TestCase):
                               result.stdout)
                 self.assertIn("1 of 2 files cannot be copied. 0 copies confirmed", result.stderr)
         self.assertFalse(self.a.puts or self.b.puts)
+
+    def test_invalid_metadata_of_the_last_file_stops_the_first_put(self):
+        # The first file would copy fine. The second one has an unreadable entry.
+        for meta in ({"Extended": {"Seaweed-Note": "YQ==?"}},
+                     {"Extended": {"Seaweed-Note": "YQ"}},
+                     {"Extended": {"Seaweed-Note": 7}},
+                     {"Extended": ["Seaweed-Note"]},
+                     {"Extended": {"X-Amz-Tagging-": "YQ=="}},
+                     {"Extended": {"X-Amz-Meta-Owner ": "YQ=="}},
+                     {"Mime": 1}, {"Uid": False}, {"Gid": -1}):
+            for options in ([], ["--apply"]):
+                with self.subTest(meta=meta, options=options):
+                    self.a.files, self.b.files = {"a": b"left"}, {"b": b"right"}
+                    self.a.meta.clear()
+                    self.a.puts.clear()
+                    self.b.puts.clear()
+                    self.b.meta["b"] = meta
+                    result = self.run_cli(*options)
+                    self.assertFalse(self.a.puts or self.b.puts)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn('CANNOT COPY  "/scope/b"', result.stdout)
+                    self.assertIn("0 copies confirmed", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_missing_target_root_is_not_proof_of_matching_ownership(self):
+        self.a.no_root = True
+        result = self.run_cli("--apply")
+        self.assertFalse(self.a.puts or self.b.puts)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("target root", result.stdout)
+        self.assertIn("0 copies confirmed", result.stderr)
 
     def repair(self, *options):
         return subprocess.run([sys.executable, str(CLI), "repair", "--a", self.a.url, "--b", self.b.url, "--path",
