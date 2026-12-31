@@ -169,7 +169,7 @@ t03() { echo "== t03 partition, both sides change the same paths"
   del $A $p/f3.txt >/dev/null; del $A $p/f5.txt >/dev/null
   put $A $p/x "A-file" >/dev/null
   for i in 1 2 3 4 5 6; do   # same second on both sides
-    put $A $p/tie.txt A-tie >/dev/null & put $B $p/tie.txt B-tie >/dev/null; wait
+    put_meta $A $p/tie.txt A-tie A-tie >/dev/null & put_meta $B $p/tie.txt B-tie B-tie >/dev/null; wait
     ma=$(mtime $A $p/tie.txt); mb=$(mtime $B $p/tie.txt); [ "$ma" = "$mb" ] && break; sleep 0.3
   done
   sleep 2
@@ -202,6 +202,8 @@ t03() { echo "== t03 partition, both sides change the same paths"
     # the file-versus-directory path is left for the operator on purpose
     [ "$($W verify --path $p --json | python3 -c 'import json,sys; d=json.load(sys.stdin); k=d["kind_mismatch"]; print(len([x for x in d["only_a"]+d["only_b"]+d["content_differs"] if not any(x.startswith(y+"/") for y in k)]))')" = 0 ] && ok "after repair only the file-versus-directory path (and what is below it) is left, as documented" || bad "differences remain after repair"
   fi
+  # The copy must not come back from filer.sync as a poorer version of the file that won.
+  check "the repaired file keeps its mode, TTL and headers on both sides" wait_meta $p/tie.txt "$(get $A $p/tie.txt)"
   echo "  after repair: f3 $(show $p/f3.txt) | f4 $(show $p/f4.txt) | tie $(show $p/tie.txt)"
   curl -s -o /dev/null -X DELETE "$A$p/x?recursive=true"; curl -s -o /dev/null -X DELETE "$B$p/x?recursive=true"
   if [ "$(get "$A" "$p/f3.txt")" = B-updated ] && [ "$(get "$A" "$p/f4.txt")" = A-updated ] &&
@@ -333,6 +335,7 @@ t11() { echo "== t11 restore a measured gap using an independent client record"
         { bad "seed first 23"; heal; return 1; }
     fi
   done
+  [ "$(put_meta "$B" /t11/b-50.txt b50 team-b)" = 201 ] || { bad "seed the file with metadata"; heal; return 1; }
   # Stop all external writes. No client traffic or role changes during recovery.
   out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 27); rc=$?
   if [ "$rc" = 1 ] && [[ "$out" = "27 missing files,"* ]]; then
@@ -354,9 +357,14 @@ t11() { echo "== t11 restore a measured gap using an independent client record"
   if [ "$rc" = 0 ] && [[ "$out" = *"27 copies confirmed."* ]]; then
     ok "operator approved the digest and 27 files were restored"
   else bad "apply returned $rc, $out"; fi
+  curl -s -o /dev/null -X POST "$B/t11-dirs/private/?mode=0700"
+  $W repair --path /t11-dirs --force --wait 0 --settle 0 | sed 's/^/     /'
+  [ "$(meta "$A" /t11-dirs/private)" = "$(meta "$B" /t11-dirs/private)" ] && [ "$(code "$A" /t11-dirs/private/)" = 200 ] &&
+    ok "repair created an empty directory with its mode" || bad "empty directory: A $(meta "$A" /t11-dirs/private), B $(meta "$B" /t11-dirs/private)"
   heal && wait_sync || { bad "replication after the restore"; return 1; }
   check "two full reads after reconnect match 100 client receipts" \
     $W verify --path /t11 --summary --read-data --min-files 100 --expect-sha256 "$h" --wait 45
+  check "a restored file keeps its mode, TTL and headers on both sides" wait_meta /t11/b-50.txt team-b
   out=$($W restore-missing --path /t11 --expect-sha256 "$h" --max-paths 0 --apply); rc=$?
   if [ "$rc" = 0 ] && [[ "$out" = "Both trees match"* ]]; then
     ok "a second apply copied nothing"

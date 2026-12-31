@@ -369,6 +369,9 @@ bin/weedduet check --prometheus --max-age-seconds 30
 시계를 맞춰 두십시오(chrony). 시계가 어긋났을 때 이 규칙이 어떻게 되는지는
 미실측입니다.
 
+사본은 원본의 모드, TTL, 헤더, 객체 태그를 그대로 가집니다. 메타데이터를 옮길 수 없는 파일은
+[알려 주고 그대로 둡니다](docs/operations.ko.md#복사한-파일의-메타데이터).
+
 <a id="repair-는-삭제를-조심해서-다룹니다"></a>
 
 ### 복구 전에 확인할 삭제 내역

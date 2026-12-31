@@ -80,6 +80,13 @@ provisions distinct keys, disconnects the reader, checks signed requests,
 freezes both writers and compares file contents before reopening writes
 on B. The tables below predate this scenario.
 
+## Metadata of copied files
+
+The current t03 and t11 give one file a mode, a TTL, headers, an object tag
+and a content type with a Korean file name. After `repair` or `restore-missing` and after `filer.sync` ran again,
+both filers must still have all of them. t11 also requires that `repair`
+creates an empty directory with its mode. The tables below predate this.
+
 ## Server process restart
 
 `make test T=t12` sends SIGTERM to the server process on B and lets Docker

@@ -371,6 +371,9 @@ When the surviving update is readable, it beats a delete. On a tie the same side
 each node's clock: keep the clocks in sync (chrony). What clock skew does to
 these rules was not measured.
 
+A copy keeps the mode, the TTL, the headers and the object tags of its source. A file whose
+metadata cannot be copied is [reported and left as it is](docs/operations.md#metadata-of-a-copied-file).
+
 ### repair is careful with deletes
 
 A path present on only one side can mean a delayed copy, a pending

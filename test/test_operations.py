@@ -68,6 +68,13 @@ class Filer(http.server.BaseHTTPRequestHandler):
         if getattr(self.server, "missing", False):
             self.send_error(404)
             return
+        if self.path.endswith("?metadata=true"):
+            entry = next((e for e in self.server.listing["Entries"] or []
+                          if e["FullPath"] == self.path.split("?")[0]), None)
+            self.send_response(200 if entry else 404)
+            self.end_headers()
+            self.wfile.write(json.dumps(dict({"Mode": 0o660}, **entry)).encode() if entry else b"")
+            return
         if self.path == "/raw":
             self.server.reads += 1
             self.send_response(200)
@@ -91,6 +98,8 @@ class Filer(http.server.BaseHTTPRequestHandler):
             if body.get("Path") == "/":
                 import urllib.parse
                 body["Path"] = urllib.parse.unquote(self.path.split("?")[0]).rstrip("/")
+        if self.path.startswith("/private/?"):
+            body["Entries"] = None
         body.setdefault("ShouldDisplayLoadMore", False)
         body.setdefault("EmptyFolder", not body.get("Entries"))
         if body.get("Entries") and isinstance(body["Entries"][0], dict):
@@ -102,6 +111,15 @@ class Filer(http.server.BaseHTTPRequestHandler):
     def do_PUT(self):
         self.server.writes += 1
         self.send_error(405)
+
+    def do_POST(self):
+        # The 3.85 filer creates a directory only when the request has no Content-Type.
+        self.server.writes += 1
+        path, _, mode = self.path.partition("/?mode=")
+        self.send_response(500 if self.headers["Content-Type"] else 201)
+        self.end_headers()
+        if not self.headers["Content-Type"]:
+            self.server.listing["Entries"] = [{"FullPath": path, "Mode": 1 << 31 | int(mode, 8)}]
 
 
 class Pair(unittest.TestCase):
@@ -263,6 +281,12 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.a.writes + self.b.writes, 0)
         self.assertEqual(p.returncode, 1)
         self.assertIn("/only-here", p.stdout)
+
+    def test_repair_creates_a_missing_directory_with_its_mode(self):
+        self.a.listing["Entries"] = [{"FullPath": "/private", "Mode": 1 << 31 | 0o700}]
+        p = self.cli("repair", "--force", "--wait", "0", "--settle", "0")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.b.listing["Entries"], self.a.listing["Entries"])
 
     def test_verify_never_certifies_a_filer_against_itself(self):
         self.b.url = self.a.url + "/"

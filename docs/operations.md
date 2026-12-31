@@ -71,7 +71,53 @@ bin/weedduet verify --path /documents --wait 60
 bin/weedduet repair --path /documents --dry-run --max-paths 50
 ```
 
-Checksums come from filer metadata. Copying checks the length and, when available, a whole-file MD5 or inline digest. Chunk tags alone do not verify a same-size change during transfer. Leave space on the observer for the largest file. ACLs, version history and S3 metadata need their own recovery plan.
+Checksums come from filer metadata. Copying checks the length and, when available, a whole-file MD5 or inline digest. Chunk tags alone do not verify a same-size change during transfer. Leave space on the observer for the largest file. ACLs, bucket policies and version history need their own recovery plan.
+
+### Metadata of a copied file
+
+`repair` and `restore-missing` copy the body with the content type, the mode,
+the TTL, `Seaweed-*` and `x-amz-meta-*` headers, S3 object tags, the storage
+class, `Cache-Control`, `Content-Disposition`, `Content-Encoding` and
+`Expires`. A missing directory gets the mode of the original.
+
+Before a copy the tool checks that a PUT can store all of this. If not, it
+leaves that file as it is. `filer.sync` or the next repair would carry the
+poorer copy back to the complete one. After each copy it compares the
+metadata of both files and reports a difference as a failure.
+
+These files are refused:
+
+- a file whose owner or group is not the user that the target filer runs
+  as, such as a file written through a mount by another user
+- a symbolic link, a header that an HTTP request cannot carry, an object tag
+  with `&` or `=`, or a TTL that is not a count up to 255 with one unit
+
+`repair --dry-run` marks them with `cannot copy`, and `repair` copies the
+rest. `restore-missing` lists them with `CANNOT COPY` and copies nothing.
+Upload such a file by hand, to both sites while the sync is stopped. Then
+run the command again.
+
+TTL:
+
+- The TTL of a new copy starts again. When the original has expired, a
+  repair before the end of the copy would bring the file back.
+- Overwriting a file keeps its old creation time, and SeaweedFS 3.85 counts
+  the TTL from there. `repair` refuses the copy if it would expire at once
+  or earlier than the source by more than a tenth of the TTL. Save the
+  version you want, delete the path on both sites and upload it again.
+- In a test with 3.85, `filer.sync` did not carry the TTL of a new file to
+  the other site. A file restored from that site has no TTL.
+
+Other limits:
+
+- A new directory gets the mode only. If the original has another owner, a
+  content type or headers, the tool creates the directory and reports what
+  differs. The next run does not report it again. An empty folder made
+  through S3 has a content type: create it on the other site through S3.
+- The upload ID of a multipart upload is not copied.
+- Python refuses an HTTP response with more than 100 headers or a header
+  over 64 KiB. Such a file cannot be read, and the preview of `repair` does
+  not show it.
 
 ## Rehearse first
 
@@ -374,6 +420,7 @@ If a step fails, earlier copies may remain or the outcome of the last
 write may be unknown. Keep the freeze, inspect both sides and preview
 again. Restart synchronization under observation, verify again and only
 then return traffic. File permissions, versions, bucket policies, object
-metadata and deletion history are outside the digest.
+metadata and deletion history are outside the digest. A restored file gets
+[the metadata of the surviving copy](#metadata-of-a-copied-file).
 
 See [the 27-file recovery test](../test/results/restore-missing.md).

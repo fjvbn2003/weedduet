@@ -48,6 +48,13 @@ MODE_DIR = 1 << 31
 LOCAL_PREFIXES = ("/topics/.system/", "/.weedduet/")
 CANARY_DIR = "/.weedduet/canary"
 TICK_DIR = "/.weedduet/tick"
+# Metadata that a PUT to the filer can store, besides Seaweed-*, X-Amz-Meta-* and object tags.
+SENT_HEADERS = ("Cache-Control", "Content-Disposition", "Content-Encoding", "Expires", "x-amz-storage-class")
+TAG_PREFIX = "X-Amz-Tagging-"
+# The S3 gateway leaves the ID of a finished multipart upload in the entry. It is not needed again.
+NOT_COPIED = ("X-Seaweedfs-Upload-Id",)
+# The filer counts a month as 30 days and a year as 365 days.
+TTL_UNITS = (("m", 60), ("h", 3600), ("d", 86400), ("w", 604800), ("M", 2592000), ("y", 31536000))
 # The sync container of `up` exits after DEAD_BEATS failed heartbeats in a row, or more when a
 # short --tick-seconds needs more to fill DEAD_SECONDS. Exiting too soon is worse than waiting:
 # Docker does not retry a sync container that exits while the server is still down.
@@ -353,7 +360,7 @@ def read_payloads(a, b, root, ta, tb, differ, budget):
             if kind != "file":
                 continue
             try:
-                _, digest = read_file(base, path, size, signature)
+                digest = read_file(base, path, size, signature)
             except (OSError, http.client.HTTPException):
                 errors[side].append(path)
                 continue
@@ -463,7 +470,6 @@ def read_file(src, path, expected, signature, out=None, timeout=300):
     with open_filer(req, timeout=timeout) as r:
         if r.status != 200:
             raise OSError("expected a complete response, got HTTP %d" % r.status)
-        ctype = r.headers.get("Content-Type") or "application/octet-stream"
         while True:
             data = r.read(min(1 << 20, expected - size + 1))
             if not data:
@@ -482,16 +488,117 @@ def read_file(src, path, expected, signature, out=None, timeout=300):
         checksum = digest
     if checksum and checksum.hexdigest() != signature.split(":", 1)[1]:
         raise OSError("the source checksum changed since the comparison")
-    return ctype, digest.hexdigest()
+    return digest.hexdigest()
+
+
+def read_entry(base, path, timeout=30):
+    """The filer's metadata for one path, or None when the path does not exist."""
+    st, body = call("GET", base + qpath(path) + "?metadata=true", timeout=timeout)
+    if st == 404:
+        return None
+    try:
+        e = json.loads(body.decode("utf-8")) if st == 200 else None
+        if e["FullPath"] == path and type(e["Mode"]) is int and type(e.get("TtlSec", 0)) is int:
+            return e
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise OSError("cannot read the metadata of %s%s: HTTP %s" % (base, path, st))
+
+
+def entry_fields(e):
+    """What a copy has to keep, in one comparable form."""
+    fields = {"Extended " + k: v for k, v in (e.get("Extended") or {}).items() if k not in NOT_COPIED}
+    fields.update({k: e.get(k) or 0 for k in ("Mode", "TtlSec", "Uid", "Gid")})
+    fields["Mime"] = e.get("Mime") or "application/octet-stream"
+    return fields
+
+
+def copy_request(e, root):
+    """Headers and query of a PUT that stores the metadata of `e`. Refuse what a PUT cannot store:
+    filer.sync or a second repair would carry the poorer copy back over the complete one."""
+    def is_plain(value):
+        return value == value.strip() and not re.search(b"[\0\r\n]", value)
+
+    # Bytes, because http.client cannot send text outside Latin-1.
+    mime = entry_fields(e)["Mime"].encode("utf-8")
+    headers, tags, refused = {"Content-Type": mime}, [], []
+    if not is_plain(mime):
+        refused.append("Mime")
+    for name, value in sorted((e.get("Extended") or {}).items()):
+        value = base64.b64decode(value or "")
+        if name in NOT_COPIED:
+            continue
+        plain = is_plain(value)
+        tag = name[len(TAG_PREFIX):]
+        if name.startswith(TAG_PREFIX) and plain and not re.search("[&=]", tag) and not re.search(b"[&=]", value):
+            tags.append(tag.encode("utf-8") + b"=" + value)
+        elif plain and (name in SENT_HEADERS or re.match(r"(Seaweed|X-Amz-Meta)-[!-9;-~]+$", name)
+                        and name == "-".join(w.capitalize() for w in name.split("-"))):
+            headers[name] = value
+        else:
+            refused.append(name)
+    if tags:
+        headers["X-Amz-Tagging"] = b"&".join(tags)
+    if e["Mode"] & ~0o7777:
+        refused.append("Mode")
+    # A filer gives new files its own user and group, the same as on its root directory.
+    refused.extend(k for k in ("Uid", "Gid") if root and (e.get(k) or 0) != (root.get(k) or 0))
+    query = "?mode=%04o" % (e["Mode"] & 0o7777)
+    if e.get("TtlSec"):
+        # The filer accepts a count up to 255 and a unit. It takes 300d as 44d, but 10M is right.
+        ttl = next(("%d%s" % (e["TtlSec"] // sec, unit) for unit, sec in TTL_UNITS
+                    if e["TtlSec"] % sec == 0 and 0 < e["TtlSec"] // sec < 256), None)
+        if ttl is None:
+            refused.append("TtlSec")
+        query += "&ttl=%s" % ttl
+    if refused:
+        raise OSError("a copy would lose this metadata: %s. Nothing copied" % ", ".join(refused))
+    return headers, query
+
+
+def check_copy(source, dst, path):
+    copy = read_entry(dst, path)
+    if copy is None:
+        raise OSError("the target has no such path after the copy")
+    want, got = entry_fields(source), entry_fields(copy)
+    wrong = sorted(k for k in set(want) | set(got) if want.get(k) != got.get(k))
+    if wrong:
+        raise OSError("the copy is in place, but this metadata differs from the source: %s" % ", ".join(wrong))
+
+
+def created(e):
+    """Creation time in seconds. The root directory alone has fractions, and they do not matter here."""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(?:Z|([+-])(\d\d):(\d\d))$", e.get("Crtime") or "")
+    try:
+        east = (int(m.group(3)) * 3600 + int(m.group(4)) * 60) * (-1 if m.group(2) == "-" else 1) if m.group(2) else 0
+        return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) - east
+    except (AttributeError, ValueError):
+        raise OSError("cannot read the creation time of %s" % e["FullPath"])
+
+
+def prepare_copy(src, dst, path, expected, signature):
+    """Everything that can be checked before a copy, without a write: (source entry, headers, query)."""
+    entry = read_entry(src, path)
+    if entry is None or (entry.get("FileSize"), entry_sig(entry)) != (expected, signature):
+        raise OSError("the source changed since the comparison")
+    headers, query = copy_request(entry, read_entry(dst, "/"))
+    old = read_entry(dst, path) if entry.get("TtlSec") else None
+    if old:
+        # Overwriting keeps the target's creation time, and the filer counts the TTL from there.
+        # Some seconds or hours of a long TTL are normal after a partition. Refuse more than a tenth.
+        early = created(entry) - created(old)
+        if early * 10 > entry["TtlSec"] or early > 0 and created(old) + entry["TtlSec"] <= time.time():
+            raise OSError("the target file is older, so the copy would expire %d s before the source. Nothing copied" % early)
+    return entry, headers, query
 
 
 def copy_file(src, dst, path, expected, signature, timeout=300, missing_sha256=None):
     """No PUT until the download agrees with the listing."""
+    entry, headers, query = prepare_copy(src, dst, path, expected, signature)
     with tempfile.TemporaryFile() as tmp:
-        ctype, digest = read_file(src, path, expected, signature, tmp, timeout)
-        size = tmp.tell()
+        digest = read_file(src, path, expected, signature, tmp, timeout)
+        headers["Content-Length"] = str(tmp.tell())
         tmp.seek(0)
-        headers = {"Content-Length": str(size), "Content-Type": ctype}
         if missing_sha256 is not None:
             if digest != missing_sha256:
                 raise OSError("source bytes changed after review")
@@ -504,19 +611,25 @@ def copy_file(src, dst, path, expected, signature, timeout=300, missing_sha256=N
         cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
         conn = cls(u.netloc, timeout=timeout)
         try:
-            conn.request("PUT", u.path.rstrip("/") + qpath(path), body=tmp, headers=headers)
+            conn.request("PUT", u.path.rstrip("/") + qpath(path) + query, body=tmp, headers=headers)
             st = conn.getresponse()
             st.read()
             if st.status not in (200, 201, 204):
                 raise OSError("PUT %s%s: HTTP %s" % (dst, path, st.status))
         finally:
             conn.close()
+    check_copy(entry, dst, path)
 
 
-def make_dir(dst, path):
-    st, _ = call("POST", dst + qpath(path) + "/", data=b"")
+def make_dir(src, dst, path):
+    entry = read_entry(src, path)
+    if entry is None:
+        raise OSError("the source changed since the comparison")
+    # No body: urllib would add a Content-Type, and the 3.85 filer then expects a form and answers 500.
+    st, _ = call("POST", dst + qpath(path) + "/?mode=%04o" % (entry["Mode"] & 0o7777))
     if st not in (200, 201, 204):
         raise OSError("mkdir %s%s: HTTP %s" % (dst, path, st))
+    check_copy(entry, dst, path)
 
 
 def missing_plan(a, b, args):
@@ -553,12 +666,23 @@ def cmd_restore_missing(args):
         if not args.apply:
             for path, on_a, _, _, _ in plan:
                 print("%s  %s" % ("A -> B" if on_a else "B -> A", json.dumps(path)))
+        # One file that cannot be copied must not stop the operation halfway, at every new attempt.
+        blocked = 0
+        for path, on_a, size, signature, _ in plan:
+            try:
+                prepare_copy(*((a, b) if on_a else (b, a)), path, size, signature)
+            except OSError as exc:
+                blocked += 1
+                print("CANNOT COPY  %s: %s" % (json.dumps(path), exc))
+        if blocked:
+            raise OSError("%d of %d files cannot be copied" % (blocked, len(plan)))
+        if not args.apply:
             print("Preview only. Freeze all writers before using --apply.")
             return 1
         for path, on_a, size, signature, sha in plan:
             src, dst = (a, b) if on_a else (b, a)
             copy_file(src, dst, path, size, signature, missing_sha256=sha)
-            if read_file(dst, path, size, "")[1] != sha:
+            if read_file(dst, path, size, "") != sha:
                 raise OSError("destination bytes differ after the copy")
             done += 1
         if missing_plan(a, b, args):
@@ -638,21 +762,21 @@ def cmd_repair(args):
     failed = 0
     for src, dst, p, k, reason in plan:
         arrow = "A -> B" if src == a else "B -> A"
-        if args.dry_run:
-            print("would copy %s  %s  (%s)" % (arrow, p, reason))
-            continue
+        _, size, signature, _ = (ta if src == a else tb)[p]
         try:
-            if k == "dir":
-                make_dir(dst, p)
+            if args.dry_run:
+                if k != "dir":
+                    prepare_copy(src, dst, p, size, signature)
+            elif k == "dir":
+                make_dir(src, dst, p)
             else:
-                _, size, signature, _ = (ta if src == a else tb)[p]
                 copy_file(src, dst, p, size, signature)
-            print("copied %s  %s  (%s)" % (arrow, p, reason))
-        except (OSError, http.client.HTTPException) as e:
+            print("%s %s  %s  (%s)" % ("would copy" if args.dry_run else "copied", arrow, p, reason))
+        except (OSError, http.client.HTTPException, UnicodeError) as e:
             failed += 1
-            print("FAILED %s  %s: %s" % (arrow, p, e))
+            print("%s %s  %s: %s" % ("cannot copy" if args.dry_run else "FAILED", arrow, p, e))
     if args.dry_run:
-        print("%d paths would be copied; nothing was changed" % len(plan))
+        print("%d paths would be copied; nothing was changed" % (len(plan) - failed))
         return 1
     print("%d copied, %d failed. Run `weedduet verify --wait 60` to confirm." % (len(plan) - failed, failed))
     return 1 if failed or kind else 0

@@ -158,6 +158,27 @@ partition() { $CT network disconnect ${RIG}-link ${RIG}-b; }
 heal() { $CT network connect --ip $IP_B ${RIG}-link ${RIG}-b; }
 
 put() { printf '%s' "$3" | curl -s -m 20 -o /dev/null -w '%{http_code}' -F 'file=@-;filename=x' "$1$2"; }
+# put_meta URL PATH BODY OWNER: a file with a mode, a TTL and headers of its own
+put_meta() {
+  printf '%s' "$3" | curl -s -m 20 -o /dev/null -w '%{http_code}' -X PUT --data-binary @- -H 'Content-Type: application/pdf; name="보고서.pdf"' \
+    -H "Seaweed-Owner: $4" -H 'x-amz-meta-invoice: 4711' -H 'x-amz-tagging: class=archive' -H 'Cache-Control: max-age=60' \
+    "$1$2?ttl=30d&mode=0600"
+}
+# meta URL PATH -> mode, TTL in seconds, type and the stored headers
+meta() { curl -s -m 20 "$1$2?metadata=true" | python3 -c '
+import base64, json, sys
+e = json.load(sys.stdin)
+x = ["%s=%s" % (k, base64.b64decode(v).decode()) for k, v in sorted((e["Extended"] or {}).items())]
+print(oct(e["Mode"]), e["TtlSec"], e["Mime"], *x)' 2>/dev/null; }
+meta_of() { echo "0o600 2592000 application/pdf; name=\"보고서.pdf\" Cache-Control=max-age=60 Seaweed-Owner=$1 X-Amz-Meta-Invoice=4711 X-Amz-Tagging-class=archive"; }
+# wait_meta PATH OWNER: both filers have the body's metadata within 30 s
+wait_meta() {
+  for _ in $(seq 60); do
+    [ "$(meta "$A" "$1")" = "$(meta_of "$2")" ] && [ "$(meta "$B" "$1")" = "$(meta_of "$2")" ] && return 0
+    sleep 0.5
+  done
+  echo "A: $(meta "$A" "$1")"; echo "B: $(meta "$B" "$1")"; return 1
+}
 get() { curl -s -m 20 "$1$2"; }
 code() { curl -s -m 20 -o /dev/null -w '%{http_code}' "$1$2"; }
 del() { curl -s -m 20 -o /dev/null -w '%{http_code}' -X DELETE "$1$2"; }

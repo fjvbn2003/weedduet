@@ -7,6 +7,16 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- `repair` and `restore-missing` keep the metadata of a file: mode, TTL, `Seaweed-*`
+  and `x-amz-meta-*` headers, object tags, storage class and `Cache-Control`,
+  `Content-Disposition`, `Content-Encoding` and `Expires`. Before, they uploaded the
+  body and the content type only, and `filer.sync` then removed the metadata from the
+  complete copy too. A file whose metadata cannot be copied is now left as it is and
+  the command exits 1. `repair --dry-run` marks such a file, and `restore-missing`
+  lists all of them before it copies anything. [What is copied](docs/operations.md#metadata-of-a-copied-file).
+- `repair` creates a missing directory. The 3.85 filer answered HTTP 500 to the
+  request it sent before. The directory gets the mode of the original.
+
 - On Docker Desktop for Mac, the automatic routing experiment now checks
   each filer on its own loopback address. A healthy A could mask a failed B.
 

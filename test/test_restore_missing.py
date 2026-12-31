@@ -1,5 +1,6 @@
 """Restore only reviewed, missing files. Exercise the CLI against real loopback HTTP."""
 
+import base64
 import hashlib
 import http.server
 import json
@@ -8,9 +9,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 CLI = Path(__file__).resolve().parents[1] / "bin/weedduet"
 
@@ -56,6 +58,18 @@ class Filer(http.server.BaseHTTPRequestHandler):
             )
             self.reply(200, json.dumps(listing).encode())
             return
+        if self.path == "/?metadata=true":
+            self.reply(200, json.dumps(dict({"FullPath": "/", "Mode": 1 << 31 | 0o755}, **target.root)).encode())
+            return
+        if self.path.endswith("?metadata=true"):
+            key = self.key()
+            if key not in target.files:
+                self.reply(404)
+                return
+            entry = {"FullPath": "/scope/" + key, "FileSize": len(target.files[key]), "chunks": [{"e_tag": "same"}],
+                     "Mode": 0o660, "Crtime": "2026-01-02T00:00:00Z"}
+            self.reply(200, json.dumps(dict(entry, **target.meta.get(key, {}))).encode())
+            return
         target.reads += 1
         payload = target.files.get(self.key())
         if target.reads == 2 and target.changed is not None:
@@ -75,6 +89,19 @@ class Filer(http.server.BaseHTTPRequestHandler):
             self.reply(503)
             return
         target.files[self.key()] = b"damaged" if target.corrupt else payload
+        # Store what the 3.85 filer stores from a PUT.
+        query = parse_qs(urlsplit(self.path).query)
+        extended = {k: v for k, v in self.headers.items()
+                    if k.startswith(("Seaweed-", "X-Amz-Meta-")) or k == "Cache-Control"}
+        tags = self.headers.get("X-Amz-Tagging")
+        extended.update(("X-Amz-Tagging-" + t.split("=")[0], t.split("=")[1]) for t in (tags or "").split("&") if t)
+        target.meta[self.key()] = {
+            "Mode": int(query["mode"][0], 8) if "mode" in query else 0o660,
+            "TtlSec": {"30d": 2592000, "10M": 25920000}[query["ttl"][0]] if "ttl" in query else 0,
+            "Mime": self.headers["Content-Type"].encode("latin-1").decode("utf-8"),
+            "Uid": target.root.get("Uid", 0),
+            "Extended": {k: base64.b64encode(v.encode()).decode() for k, v in extended.items()},
+        }
         self.reply(201)
 
 
@@ -85,6 +112,8 @@ class RestoreMissing(unittest.TestCase):
         self.addCleanup(server.shutdown)
         server.files = files
         server.puts = []
+        server.meta = {}
+        server.root = {}
         server.reads = 0
         server.appears = server.corrupt = server.missing_dir = False
         server.changed = server.fail_on = None
@@ -138,6 +167,77 @@ class RestoreMissing(unittest.TestCase):
         self.assertEqual(self.b.puts, [("a", "*")])
         self.assertEqual(self.run_cli("--apply").returncode, 0)
         self.assertEqual(len(self.a.puts + self.b.puts), 2)
+
+    def test_the_copy_keeps_metadata_mode_and_ttl(self):
+        # A filer that runs as another user owns the files on both sites.
+        self.a.root = self.b.root = {"Uid": 1000}
+        self.a.meta["b"] = self.b.meta["b"] = {"Uid": 1000}
+        fields = {"Cache-Control": b"max-age=60", "Seaweed-Owner": b"team-a", "X-Amz-Meta-Invoice": b"4711",
+                  "X-Amz-Tagging-class": b"archive", "X-Seaweedfs-Upload-Id": b"only the S3 gateway needs this"}
+        self.a.meta["a"] = {"Mode": 0o4755, "TtlSec": 25920000, "Mime": 'application/pdf; name="\uac00.pdf"', "Uid": 1000,
+                            "Extended": {k: base64.b64encode(v).decode() for k, v in fields.items()}}
+        result = self.run_cli("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        kept = dict(self.a.meta["a"], Extended=dict(self.a.meta["a"]["Extended"]))
+        del kept["Extended"]["X-Seaweedfs-Upload-Id"]
+        self.assertEqual(self.b.meta["a"], kept)
+
+    def test_metadata_that_a_put_cannot_store_blocks_the_copy(self):
+        for meta, name in [({"Extended": {"Other": "MQ=="}}, "Other"),
+                           ({"Extended": {"Seaweed-ETag": "MQ=="}}, "Seaweed-ETag"),
+                           ({"Extended": {"Seaweed-Note": base64.b64encode(b"a\r\nb").decode()}}, "Seaweed-Note"),
+                           ({"TtlSec": 61}, "TtlSec"), ({"Mode": 0o777 | 1 << 27}, "Mode"), ({"Uid": 1000}, "Uid"),
+                           ({"Mime": "text/plain\n"}, "Mime")]:
+            # The file comes last in the plan. The first one must not be copied either.
+            self.b.meta["b"] = meta
+            for options in ([], ["--apply"]):
+                result = self.run_cli(*options)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('CANNOT COPY  "/scope/b": a copy would lose this metadata: %s. Nothing copied' % name,
+                              result.stdout)
+                self.assertIn("1 of 2 files cannot be copied. 0 copies confirmed", result.stderr)
+        self.assertFalse(self.a.puts or self.b.puts)
+
+    def repair(self, *options):
+        return subprocess.run([sys.executable, str(CLI), "repair", "--a", self.a.url, "--b", self.b.url, "--path",
+                               "/scope", "--force", "--wait", "0", "--settle", "0", *options],
+                              capture_output=True, text=True, env=dict(os.environ, HOME=self.home.name), timeout=7)
+
+    def test_repair_copies_the_other_files_and_the_preview_names_the_refused_one(self):
+        self.a.meta["a"] = {"Uid": 1000}
+        preview = self.repair("--dry-run")
+        self.assertIn("cannot copy A -> B  /scope/a: a copy would lose this metadata: Uid", preview.stdout)
+        self.assertIn("would copy B -> A  /scope/b", preview.stdout)
+        self.assertIn("1 paths would be copied", preview.stdout)
+        self.assertFalse(self.a.puts or self.b.puts)
+        result = self.repair()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("1 copied, 1 failed", result.stdout)
+        self.assertEqual((self.a.puts, self.b.puts), ([("b", None)], []))
+
+    def test_a_field_that_the_target_did_not_store_is_an_error(self):
+        # This filer stores Cache-Control, but not Expires.
+        self.a.meta["a"] = {"Extended": {"Expires": "MA=="}}
+        result = self.run_cli("--apply")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("differs from the source: Extended Expires", result.stderr)
+
+    def test_a_ttl_must_not_expire_on_an_older_target(self):
+        self.b.files = {"a": b"other", "b": b"right"}
+        self.a.files["b"] = b"right"
+        def at(age):
+            return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - age)) + ".5Z"
+
+        day = 86400
+        # Age of the source, age of the target. The copy expires 30 days after the target was created.
+        for source, target, code in ((0, 4 * day, 1), (29 * day, 31 * day, 1), (0, 4, 0), (day, 0, 0), (day, day, 0)):
+            self.a.meta["a"] = {"TtlSec": 30 * day, "Crtime": at(source)}
+            self.b.meta["a"], self.b.puts = {"Crtime": at(target)}, []
+            self.b.files["a"] = b"other"
+            result = self.repair("--prefer", "a")
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            self.assertEqual("s before the source. Nothing copied" in result.stdout, code == 1)
+            self.assertEqual(len(self.b.puts), 1 - code)
 
     def test_neither_an_unreviewed_union_nor_an_old_delete_may_be_restored(self):
         for wanted in [digest(self.a.files), digest(self.b.files), digest({}, "/other"), "f" * 64]:
