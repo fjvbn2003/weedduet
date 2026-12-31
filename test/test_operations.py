@@ -89,9 +89,10 @@ class Filer(http.server.BaseHTTPRequestHandler):
                 return
             body = {"Path": "/topics", "Entries": self.server.topics}
         elif "/.weedduet/tick/" in self.path:
-            entries = [{"FullPath": "/.weedduet/tick/tick-" + n,
-                        "Mtime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age))}
-                       for n, age in self.server.ages.items()]
+            # A live node's file keeps its age. One of a stopped node, in `stopped`, keeps its time.
+            now = {n: time.time() - age for n, age in self.server.ages.items()}
+            entries = [{"FullPath": "/.weedduet/tick/tick-" + n, "Mtime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(when))}
+                       for n, when in sorted(dict(now, **self.server.stopped).items())]
             body = {"Entries": entries, "Path": "/.weedduet/tick", "Version": "test"}
         else:
             body = dict(self.server.listing)
@@ -112,6 +113,13 @@ class Filer(http.server.BaseHTTPRequestHandler):
         self.server.writes += 1
         self.send_error(405)
 
+    def do_DELETE(self):
+        self.server.deleted.append(self.path)
+        name = self.path.rsplit("/tick-", 1)[-1]
+        gone = self.server.stopped.pop(name, None) is None and self.server.ages.pop(name, None) is None
+        self.send_response(404 if gone else 204)
+        self.end_headers()
+
     def do_POST(self):
         # The 3.85 filer creates a directory only when the request has no Content-Type.
         self.server.writes += 1
@@ -122,7 +130,7 @@ class Filer(http.server.BaseHTTPRequestHandler):
             self.server.listing["Entries"] = [{"FullPath": path, "Mode": 1 << 31 | int(mode, 8)}]
 
 
-class Pair(unittest.TestCase):
+class Filers(unittest.TestCase):
     def setUp(self):
         # Operation locks must never use the operator's own home.
         self.home = tempfile.TemporaryDirectory()
@@ -131,7 +139,7 @@ class Pair(unittest.TestCase):
 
     def start(self):
         server = http.server.HTTPServer(("127.0.0.1", 0), Filer)
-        server.ages = {"a": 1, "b": 2}
+        server.ages, server.stopped, server.deleted = {"a": 1, "b": 2}, {}, []
         server.listing = {"Path": "/", "Entries": None}
         server.writes = server.reads = 0
         server.url = "http://127.0.0.1:%d" % server.server_port
@@ -145,6 +153,8 @@ class Pair(unittest.TestCase):
                               env=dict(os.environ, HOME=self.home.name),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=4)
 
+
+class Pair(Filers):
     def test_one_outdated_copy_is_degraded_while_both_answer(self):
         self.b.ages["a"] = 120
         p = self.cli("check", "--json", "--max-age-seconds", "30")
@@ -499,6 +509,89 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.b.writes, 0)
 
 
+class ReplacedNode(Filers):
+    """Node b was replaced by node-b2. Its old heartbeat file is on both filers."""
+
+    def setUp(self):
+        super().setUp()
+        for filer in (self.a, self.b):
+            filer.ages, filer.stopped = {"a": 1, "node-b2": 2}, {"b": time.time() - 128}
+
+    def forget(self, name, *opts):
+        return self.cli("forget-node", name, "--wait", "1.5", *opts)
+
+    def refused(self, name, text):
+        p = self.forget(name, "--yes")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn(text, p.stderr)
+        self.assertEqual(self.a.deleted + self.b.deleted, [])
+
+    def test_text_output_names_the_sources_and_the_report_keeps_its_fields(self):
+        p = self.cli("check")
+        self.assertEqual(p.returncode, 1)
+        self.assertRegex(p.stdout, r"\ADEGRADED heartbeat_sources\n3 heartbeat sources: a, b \(old, 1[23]\d s\), node-b2\. ")
+        report = json.loads(self.cli("check", "--json").stdout)
+        self.assertEqual(set(report), {"schema", "tool", "healthy", "nodes", "reasons", "metrics"})
+        self.assertEqual((report["reasons"], report["metrics"]), (["heartbeat_sources"], {}))
+        self.assertNotIn("node-b2", self.cli("check", "--prometheus").stdout)
+
+    def test_different_lists_and_unprintable_names_are_shown_per_side(self):
+        self.b.stopped = {}
+        self.a.stopped = {"b\x1b[31m": 1}
+        self.assertRegex(self.cli("check").stdout, r"A has a, b\?\?31m \(old, \d+ s\), node-b2; B has a, node-b2\.")
+
+    def test_only_an_explicit_yes_removes_the_file_on_both_sides(self):
+        p = self.forget("b")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertIn("Run again with --yes", p.stdout)
+        self.assertEqual(self.a.deleted + self.b.deleted, [])
+        p = self.forget("b", "--yes")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.a.deleted + self.b.deleted, ["/.weedduet/tick/tick-b"] * 2)
+        self.assertEqual(self.cli("check").returncode, 0)
+
+    def test_a_removal_that_reached_one_side_can_be_finished(self):
+        self.a.stopped = {}
+        self.assertEqual(self.forget("b", "--yes").returncode, 0)
+        self.assertEqual(self.b.stopped, {})
+
+    def test_a_live_node_is_never_removed(self):
+        self.refused("node-b2", "wrote a heartbeat")
+        # Its clock is ten minutes behind, or ahead.
+        for age in (600, -600):
+            self.a.ages["node-b2"] = self.b.ages["node-b2"] = age
+            self.refused("node-b2", "That node is alive")
+
+    def test_a_cut_link_never_shows_that_a_live_node_is_gone(self):
+        # Each filer gets the heartbeats of its own node only, and the other one looks old there.
+        for filer, own, other in ((self.a, "a", "node-b2"), (self.b, "node-b2", "a")):
+            filer.ages, filer.stopped = {own: 1}, {other: time.time() - 300, "b": time.time() - 400}
+        for name in ("a", "node-b2"):
+            self.refused(name, "wrote a heartbeat")
+        self.refused("b", "new heartbeats of no node reached both filers")
+
+    def test_a_node_that_is_down_is_not_a_node_that_is_gone(self):
+        for filer in (self.a, self.b):
+            filer.ages, filer.stopped = {"a": 1}, {"b": time.time() - 300}
+        self.refused("b", "new heartbeats of a reached both filers")
+        self.b.missing = True
+        self.refused("b", "no heartbeat listing from node B")
+
+    def test_a_name_without_a_file_and_a_path_are_refused(self):
+        self.refused("c", "no heartbeat file of c")
+        for name in ("../b", "b/..", ""):
+            self.assertEqual(self.forget(name, "--yes").returncode, 2)
+
+    def test_up_says_when_the_data_knows_two_other_names(self):
+        args = argparse.Namespace(node_id="host-1")
+        note = tool["name_note"](args, self.a.url + "/")
+        self.assertIn("as host-1, and its data already has heartbeats of a, b, node-b2", note)
+        args.node_id = "a"
+        self.assertEqual(tool["name_note"](args, self.a.url + "/"), "")
+        self.a.missing, args.node_id = True, "host-1"
+        self.assertEqual(tool["name_note"](args, self.a.url + "/"), "")
+
+
 class OperatorLock(unittest.TestCase):
     def test_busy_node_refuses_mutations_but_still_reports_health(self):
         with tempfile.TemporaryDirectory() as home:
@@ -830,7 +923,8 @@ class LaunchSettings(unittest.TestCase):
             call = mock.Mock(return_value=(200, b""))
             up = tool["cmd_up"]
             with mock.patch.dict(up.__globals__, run_cmds=lambda args: (["server"], ["sync"]),
-                                 need_runtime=mock.Mock(), call=call), mock.patch("builtins.print"), \
+                                 need_runtime=mock.Mock(), call=call, name_note=lambda *a: ""), \
+                 mock.patch("builtins.print"), \
                  mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0)):
                 self.assertEqual(up(args), 0)
             call.assert_called_once_with("GET", url, timeout=3)

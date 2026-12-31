@@ -59,6 +59,8 @@ TTL_UNITS = (("m", 60), ("h", 3600), ("d", 86400), ("w", 604800), ("M", 2592000)
 # short --tick-seconds needs more to fill DEAD_SECONDS. Exiting too soon is worse than waiting:
 # Docker does not retry a sync container that exits while the server is still down.
 DEAD_BEATS, DEAD_SECONDS = 6, 30
+MAX_AGE_SECONDS = 30            # `check` calls a heartbeat stale above this age, unless told otherwise
+FORGET_SECONDS = 60             # `forget-node` leaves a heartbeat file alone for this long after its last change
 
 
 def die(msg, code=2):
@@ -887,15 +889,45 @@ def pair_faults(beats, limit):
     return nodes, faults, {"heartbeat_age_seconds": age}
 
 
+def source_name(path):
+    """The node name in a heartbeat path. It comes from the filer, so it is not printed as it is."""
+    return re.sub(r"[^\w.-]", "?", path[len(TICK_DIR + "/tick-"):])
+
+
+def read_heartbeats(a, b, timeout):
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        reads = [pool.submit(heartbeat_times, u, timeout) for u in (a, b)]
+        return [task.result() for task in reads]
+
+
+def describe_sources(left, right, limit):
+    """Name the heartbeat sources for a person, where `check` only reports heartbeat_sources."""
+    def names(ticks):
+        now, out = time.time(), []
+        for path, when in sorted(ticks.items()):
+            age = int(now - when)
+            out.append(source_name(path) + (" (old, %d s)" % age if age > limit else ""))
+        return ", ".join(out) or "none"
+    if set(left) != set(right):
+        text = "heartbeat sources differ: A has %s; B has %s" % (names(left), names(right))
+    else:
+        newest = {path: max(when, right[path]) for path, when in left.items()}
+        text = "%d heartbeat source%s: %s" % (len(left), "" if len(left) == 1 else "s", names(newest))
+    if len(set(left) | set(right)) > 2:
+        text += ". A replaced or renamed node leaves its old name behind, see `weedduet forget-node`"
+    return text
+
+
 def cmd_check(args):
     a, b = urls(args, allow_same=True)
     if same_endpoint(a, b):
         return check_result(args, {"a": False, "b": False}, ["node_identity"])
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        reads = [pool.submit(heartbeat_times, u, args.timeout) for u in (a, b)]
-        left, right = [task.result() for task in reads]
+    left, right = read_heartbeats(a, b, args.timeout)
     nodes, faults, metrics = pair_faults({"a": left, "b": right}, args.max_age_seconds)
-    return check_result(args, nodes, faults, **metrics)
+    result = check_result(args, nodes, faults, **metrics)
+    if "heartbeat_sources" in faults and not args.json and not args.prometheus:
+        print(describe_sources(left, right, args.max_age_seconds))
+    return result
 
 
 def cmd_status(args):
@@ -925,10 +957,72 @@ def cmd_status(args):
                 print("replication %s: NOT ARRIVING (waited %ss)" % (label, args.timeout))
             else:
                 print("replication %s: ok, %.0f ms" % (label, t * 1000))
+        left, right = read_heartbeats(a, b, 5)
+        if "heartbeat_sources" in pair_faults({"a": left, "b": right}, MAX_AGE_SECONDS)[1]:
+            print("`check` reports heartbeat_sources. " + describe_sources(left, right, MAX_AGE_SECONDS))
     else:
         print("replication: not checked, a node is down. The node that is up keeps serving reads and writes.")
     print("HEALTHY" if ok else "DEGRADED")
     return 0 if ok else 1
+
+
+def cmd_forget_node(args):
+    """Remove the heartbeat file of a node that is gone from both filers.
+
+    A pair has two writers. When two other names write, and both filers get the new heartbeats of both, the named
+    one is not a node of this pair. A cut link never shows that: each filer then gets the heartbeats of its own node
+    only. A node that is down for a while does not either: then only one other name writes.
+    """
+    a, b = urls(args)
+    path, name = "%s/tick-%s" % (TICK_DIR, args.node), source_name("%s/tick-%s" % (TICK_DIR, args.node))
+
+    def look():
+        found = read_heartbeats(a, b, args.timeout)
+        for side, ticks in zip("AB", found):
+            if ticks is None:
+                die("no heartbeat listing from node %s. Nothing changed. Both filers have to answer." % side, 1)
+        return found
+    first, now = look(), time.time()
+    print("%-28s %14s %14s" % ("heartbeat file", "on A", "on B"))
+    for p in sorted(set(first[0]) | set(first[1])):
+        print("%-28s %14s %14s" % ((source_name(p),) + tuple("%d s old" % (now - t[p]) if p in t else "missing" for t in first)))
+    ages = [now - t[path] for t in first if path in t]
+    if not ages:
+        die("there is no heartbeat file of %s. Nothing changed." % name, 1)
+    if any(-5 <= age < FORGET_SECONDS for age in ages):
+        die("%s wrote a heartbeat %d s ago. Nothing changed. A name can be removed %d s after its last heartbeat."
+            % (name, max(0, min(age for age in ages if age >= -5)), FORGET_SECONDS), 1)
+    # By change and not by age, so that a wrong clock on a node cannot make it look gone.
+    end = time.monotonic() + args.wait
+    while True:
+        seen = look()
+        if any(t.get(path) != before.get(path) for t, before in zip(seen, first)):
+            die("the heartbeat of %s changed just now. Nothing changed here. That node is alive." % name, 1)
+        writers = set.intersection(*[{p for p, when in t.items() if before.get(p) != when} for t, before in zip(seen, first)])
+        if len(writers) >= 2:
+            break
+        if time.monotonic() >= end:
+            die("within %g s, new heartbeats of %s reached both filers. Two are needed to know that %s is gone. Nothing changed.\n"
+                "  Both nodes have to run and the link has to work. With --tick-seconds above 20, raise --wait."
+                % (args.wait, " and ".join(sorted(map(source_name, writers))) or "no node", name), 1)
+        time.sleep(1)
+    print("%s write heartbeats, and they reach both filers. %s is not one of them." % (" and ".join(sorted(map(source_name, writers))), name))
+    if not args.yes:
+        print("Nothing changed. Run again with --yes to remove the heartbeat file of %s on both filers." % name)
+        return 1
+    for side, base in (("A", a), ("B", b)):
+        try:
+            st = call("DELETE", base + qpath(path), timeout=args.timeout)[0]
+            problem = "" if st in (200, 202, 204, 404) else "HTTP %s" % st
+        except (OSError, http.client.HTTPException) as e:
+            problem = str(e)
+        if problem:
+            die("cannot confirm the removal on node %s (%s). Run the same command again." % (side, problem), 1)
+    left, right = read_heartbeats(a, b, args.timeout)
+    if left is None or right is None or path in left or path in right:
+        die("both filers accepted the removal, but it cannot be confirmed. Run `weedduet check`.", 1)
+    print("Removed the heartbeat file of %s on both filers. " % name + describe_sources(left, right, MAX_AGE_SECONDS))
+    return 0
 
 
 # ---------------------------------------------------------------- HTTP checks for load balancers
@@ -1535,8 +1629,21 @@ def filer_probe(args):
     die("up requires a fixed filer HTTP port, e.g. --publish 127.0.0.1:8888:8888")
 
 
+def name_note(args, url):
+    """A line for the operator when this node's data knows two nodes and this name is neither of them.
+
+    `up` does not keep its options. Without --node-id the name is the host name, so it can change by accident."""
+    ticks, own = heartbeat_times(norm_url(url), 3) or {}, node_id(args)
+    if len(ticks) < 2 or "%s/tick-%s" % (TICK_DIR, own) in ticks:
+        return ""
+    return ("NOTE: this node writes its heartbeat as %s, and its data already has heartbeats of %s.\n"
+            "  If one of them is the old name of this node, `check` will report heartbeat_sources. `down` and `up` with\n"
+            "  --node-id OLD-NAME keep the old name. `weedduet forget-node NAME` then removes the name that is not used."
+            % (own, ", ".join(sorted(map(source_name, ticks)))))
+
+
 def cmd_up(args):
-    url = filer_probe(args)
+    url, note = filer_probe(args), ""
     server, sync = run_cmds(args)
     if args.dry_run:
         print(" ".join(shlex.quote(x) for x in server))
@@ -1571,7 +1678,10 @@ def cmd_up(args):
                 if time.time() > deadline:
                     die("the filer did not answer on %s within 90s. See `%s logs %s`" % (url, args.runtime, args.name))
                 time.sleep(1)
+            note = name_note(args, url)        # before the sync container writes its first heartbeat
     print("%s: SeaweedFS and its sync from %s are running" % (args.name, peer_addr(args.peer)))
+    if note:
+        print(note, file=sys.stderr)
     return 0
 
 
@@ -2064,9 +2174,19 @@ def main():
     fmt.add_argument("--json", action="store_true", help="one machine-readable report")
     fmt.add_argument("--prometheus", action="store_true", help="Prometheus text format, including on failure")
     p.add_argument("--timeout", type=int, default=5, metavar="S", help="timeout per probe in seconds (default 5)")
-    p.add_argument("--max-age-seconds", type=check_limit, default=30, metavar="N",
+    p.add_argument("--max-age-seconds", type=check_limit, default=MAX_AGE_SECONDS, metavar="N",
                    help="fail above this age of the oldest replicated heartbeat, seconds (default 30)")
     p.set_defaults(fn=cmd_check)
+
+    p = sub.add_parser("forget-node", allow_abbrev=False,
+                       help="remove the heartbeat file of a node that was replaced or renamed")
+    pair(p)
+    p.add_argument("node", metavar="NAME", help="the --node-id that is not used any more")
+    p.add_argument("--timeout", type=int, default=5, metavar="S", help="timeout per request in seconds (default 5)")
+    p.add_argument("--wait", type=float, default=30, metavar="S",
+                   help="how long to watch for new heartbeats of the two other nodes (default 30)")
+    p.add_argument("--yes", action="store_true", help="remove it. Without this option nothing is changed")
+    p.set_defaults(fn=cmd_forget_node)
 
     p = sub.add_parser("serve", help="HTTP health checks of this node for HAProxy or another load balancer",
                        description="Answers GET, HEAD and OPTIONS on /filer, /s3, /health and /state. It never starts, "
@@ -2082,7 +2202,7 @@ def main():
     p.add_argument("--stale-after", type=float, default=10, metavar="S",
                    help="treat a node as unknown when its last answer is older than this, seconds (default 10). At "
                         "least twice --interval, and at least 1 above it")
-    p.add_argument("--max-age-seconds", type=check_limit, default=30, metavar="N",
+    p.add_argument("--max-age-seconds", type=check_limit, default=MAX_AGE_SECONDS, metavar="N",
                    help="/health fails above this age of the oldest replicated heartbeat, seconds (default 30)")
     p.set_defaults(fn=cmd_serve)
 
@@ -2190,8 +2310,13 @@ def main():
         if root != "/" and (not root.startswith("/") or is_local(root) or
                             any(part in ("", ".", "..") for part in path[1:].split("/"))):
             ap.error("--path must be an absolute user directory without empty, . or .. components")
-    if args.cmd == "check" and not 1 <= args.timeout <= 999:
-        ap.error("check: --timeout must be between 1 and 999 seconds")
+    if args.cmd in ("check", "forget-node") and not 1 <= args.timeout <= 999:
+        ap.error("%s: --timeout must be between 1 and 999 seconds" % args.cmd)
+    if args.cmd == "forget-node":
+        if not args.node or any(not (c.isalnum() or c in "-_") for c in args.node):
+            ap.error("NAME must be a --node-id: letters, digits, '-' or '_'")
+        if not math.isfinite(args.wait) or args.wait < 0:
+            ap.error("--wait must be finite and nonnegative")
     if args.cmd == "serve" and not 0.2 <= args.interval <= 60:
         ap.error("serve: --interval must be between 0.2 and 60 seconds")
     # An answer keeps getting older until the next probe has ended. Without room for that a healthy node would go stale.
@@ -2201,9 +2326,10 @@ def main():
     if not args.cmd:
         ap.print_help()
         return 2
-    mutating = args.apply if args.cmd == "restore-missing" else not getattr(args, "dry_run", False)
-    if args.cmd in ("up", "down", "quadlet", "quadlet-check", "repair", "restore-missing") and mutating:
-        if args.cmd in ("repair", "restore-missing"):
+    mutating = {"restore-missing": getattr(args, "apply", False), "forget-node": getattr(args, "yes", False)}.get(
+        args.cmd, not getattr(args, "dry_run", False))
+    if args.cmd in ("up", "down", "quadlet", "quadlet-check", "repair", "restore-missing", "forget-node") and mutating:
+        if args.cmd in ("repair", "restore-missing", "forget-node"):
             key = repr(sorted(endpoint_id(u) for u in urls(args)))
         else:
             key = args.name

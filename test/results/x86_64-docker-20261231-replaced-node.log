@@ -1,0 +1,24 @@
+Test run wd-a15aebdda19b0ccfba97d60e
+weedduet scenarios: Docker version 29.10.2, build 57d3ebd, image docker.io/chrislusf/seaweedfs:3.85, peers address, 2026-12-31T07:13:50Z
+  weedduet  0.1.0
+  python    3.12.3
+  host      Ubuntu 24.04.5 LTS, Linux 6.8.0-139-generic x86_64
+  runtime   Docker version 29.10.2, build 57d3ebd
+  engine    Ubuntu 24.04.5 LTS, kernel 6.8.0-139-generic, x86_64
+  image     docker.io/chrislusf/seaweedfs:3.85
+  image id  sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  digest    chrislusf/seaweedfs@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+  platform  linux/amd64
+  seaweedfs version 30GB 3.85 7d7e06681 linux amd64
+== t13 node B is replaced under a new --node-id, then gets its old name back
+  ok    check names the old source: 3 heartbeat sources: a, b (old, 65 s), b2. A replaced or renamed node leaves its old name behind, see `weedduet forget-node`
+  ok    status names it too
+  ok    a live node is not removed
+  ok    with the link cut for 65 s, no name is removed: a, b and b2 are refused
+  ok    Removed the heartbeat file of b on both filers. 2 heartbeat sources: a, b2
+  ok    check reports HEALTHY 12 s later
+  ok    up tells that the name of this node changed
+  ok    the second old name is removed on both filers
+  ok    check reports HEALTHY
+  ok    verify says IDENTICAL
+== result: 10 ok, 0 failed, 283 s

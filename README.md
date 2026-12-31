@@ -336,6 +336,7 @@ To try a partition on a disposable pair, run
 | `down` | Removes the two containers and the anonymous volume of the sync container. The data volume or directory stays. |
 | `check [--json] [--max-age-seconds N]` | Read-only replication checks. Also accepts `--prometheus`. |
 | `serve --node a\|b [--s3 IP:PORT]` | Answers `/filer`, `/s3`, `/health` and `/state` over HTTP for a [load balancer](docs/routing.md). It writes one small file when there is no new heartbeat. |
+| `forget-node NAME [--yes]` | Removes the heartbeat file of a [replaced or renamed node](docs/operations.md#replacing-a-server) from both filers. Without `--yes` it only checks. It refuses for a live node and while the link is cut. |
 | `status` | Checks both filers, then writes a marker file on each node and times its arrival on the other. Exit 0 healthy, 1 degraded. |
 | `verify [--wait N] [--path /dir] [--min-files N] [--read-data] [--max-bytes N] [--expect-sha256 HEX] [--summary]` | Compare listings or [read both copies and check a reviewed digest](docs/operations.md#compare-against-a-reviewed-record). Exit 0 for a match. Stop on any other result. |
 | `restore-missing --path /dir --expect-sha256 HEX [--apply]` | Preview missing files against a trusted digest. Explicit apply requires all other writers to be stopped. |
@@ -349,7 +350,8 @@ To try a partition on a disposable pair, run
 (loopback 8888 and 18888 by default, plus 8333 when S3 is configured), `--network`, `--image`,
 `--server-arg` / `--sync-arg` (passed to `weed server` / `weed filer.sync`),
 `--node-id` and `--tick-seconds`. `up`, `down`, `version`, `bundle` and `load`
-take `--runtime podman|docker`.
+take `--runtime podman|docker`. Options are not saved. Give the same `--node-id`
+at every `up`.
 
 ## What happens when both sides change the same path
 

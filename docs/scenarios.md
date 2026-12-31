@@ -98,6 +98,18 @@ On the arm64 Docker host (2026-12-25, Docker 29.7.2) the file arrived 14.2 s
 and 7.2 s after it was written, in two runs. With the previous sync script in
 the same scenario it had not arrived after 120 s.
 
+## A server under a new name
+
+`make test T=t13` replaces node B by an empty one with another `--node-id`.
+`check` and `status` must name the old source. `forget-node` must refuse a live
+name, and any name while the link is cut, and must then remove the old one.
+After that B gets its first name back on the same volume, and the second name
+is removed in the same way. The tables below predate this scenario.
+
+It passed its 10 checks on an x86_64 virtual machine with Docker 29.10.2
+(2026-12-31, [log](../test/results/x86_64-docker-20261231-replaced-node.log)).
+It was not run with Podman there.
+
 ## Not measured
 - SeaweedFS newer than 3.85.
 - Multipart uploads, bucket versioning, files with a TTL, `security.toml`.

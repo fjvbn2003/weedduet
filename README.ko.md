@@ -334,6 +334,7 @@ bin/weedduet check --prometheus --max-age-seconds 30
 | `down` | 컨테이너 둘과 동기화 컨테이너의 익명 볼륨을 지웁니다. 데이터 볼륨이나 디렉터리는 남습니다. |
 | `check [--json] [--max-age-seconds N]` | 읽기 전용 복제 상태 점검. `--prometheus` 출력도 지원합니다. |
 | `serve --node a\|b [--s3 IP:PORT]` | [로드 밸런서](docs/routing.ko.md)가 묻는 `/filer`, `/s3`, `/health`, `/state`에 HTTP로 답합니다. 새 하트비트가 없으면 작은 파일 하나를 직접 씁니다. |
+| `forget-node NAME [--yes]` | [교체했거나 이름을 바꾼 노드](docs/operations.ko.md#서버-교체)의 하트비트 파일을 양쪽 파일러에서 지웁니다. `--yes`가 없으면 확인만 합니다. 살아 있는 노드이거나 회선이 끊긴 동안에는 거부합니다. |
 | `status` | 두 filer를 확인한 뒤, 노드마다 표시 파일을 쓰고 반대쪽에 도착하는 시간을 잽니다. 정상이면 0, 아니면 1로 끝납니다. |
 | `verify [--wait N] [--path /dir] [--min-files N] [--read-data] [--max-bytes N] [--expect-sha256 HEX] [--summary]` | 이름·크기와 체크섬을 비교합니다. [전체 파일을 읽고 이전 기록과 비교하기](docs/operations.ko.md#검토한-기록과-비교하기). 0은 일치, 0 이외의 값은 중단 신호입니다. |
 | `restore-missing --path /dir --expect-sha256 HEX [--apply]` | 승인한 해시와 누락 목록을 대조합니다. 모든 쓰기 차단 후 명시적으로 복사를 승인합니다. |
@@ -347,7 +348,8 @@ bin/weedduet check --prometheus --max-age-seconds 30
 `--publish`(기본은 루프백 8888·18888, S3 설정 시 8333 추가), `--network`, `--image`,
 `--server-arg` / `--sync-arg`(`weed server` / `weed filer.sync`에 그대로 전달),
 `--node-id`, `--tick-seconds`를 받습니다. `up`, `down`, `version`, `bundle`,
-`load`는 `--runtime podman|docker`를 받습니다.
+`load`는 `--runtime podman|docker`를 받습니다. 옵션은 저장되지 않으므로 `up`을 실행할
+때마다 같은 `--node-id`를 지정합니다.
 
 ## 양쪽이 같은 경로를 바꾸면
 

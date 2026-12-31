@@ -25,7 +25,7 @@ bin/weedduet check --prometheus --max-age-seconds 30
 
 The threshold above is an example. `--timeout` accepts 1 to 999 seconds per probe, default 5. Use a separate deadline for the whole command. A missing response can also mean that the probe lacks access.
 
-The probe lists `/.weedduet/tick/` on both filers and requires the same two distinct source names. Set different `--node-id` values during setup. Both filers can answer HTTP while synchronization is stuck.
+The probe lists `/.weedduet/tick/` on both filers and requires the same two distinct source names. Set different `--node-id` values during setup. Both filers can answer HTTP while synchronization is stuck. For any other list the reason is `heartbeat_sources`. The text output and `status` then name the sources. See [Replacing a server](#replacing-a-server).
 
 - `heartbeat_age_seconds` measures the oldest of the four observations. The default ceiling is 30 seconds. Leave room for your tick interval, clock error and ordinary transfer time.
 - More than five seconds into the future is a `clock_skew` fault. Keep both servers and the observer synchronized.
@@ -275,6 +275,50 @@ supervised stop with the original units and preserve the volumes. Once the
 names are free, regenerate both files with the original storage and peer
 settings, reload systemd and start both units. Confirm both heartbeat sources
 and compare the trees with writers paused before restoring traffic.
+
+## Replacing a server
+
+Each node writes its heartbeat to `/.weedduet/tick/tick-NODE-ID`, and that file
+is replicated. `up` does not save its options. Without `--node-id` the name is
+the host name.
+
+Start the new server with the `--node-id` of the old one. The pair then has two
+heartbeat files again and nothing else is needed.
+
+With another name the old file stays on both filers. `check` and `/health` of
+`serve` report `heartbeat_sources` until it is removed, and they give no
+heartbeat age in the meantime. The same happens on one host when `--node-id` is
+left out or changed at a later `up`. `up` prints a note when its data has
+heartbeats of two other names.
+
+```text
+$ bin/weedduet check
+DEGRADED heartbeat_sources
+3 heartbeat sources: a, b (old, 65 s), b2. A replaced or renamed node leaves its old name behind, see `weedduet forget-node`
+```
+
+Remove the old name with both nodes running:
+
+```sh
+bin/weedduet forget-node b          # lists the files and checks, changes nothing, exit 1
+bin/weedduet forget-node b --yes    # removes tick-b on both filers
+bin/weedduet check
+```
+
+`forget-node` deletes this one file and nothing else. It waits up to 30 seconds
+(`--wait`) for new heartbeats of two other nodes, and each of them has to reach
+both filers. It refuses in these cases:
+
+- A filer does not answer.
+- The named node wrote a heartbeat in the last 60 seconds, or its file changes
+  during the wait.
+- The link is cut. Each filer then gets the heartbeats of its own node only.
+- One of the two nodes is down. An old heartbeat alone does not show that a
+  server is gone for good, so `check` keeps reporting it.
+
+With `--tick-seconds` above 20 set a longer `--wait`. If the command stops after
+the first filer, run it again. When the removal has already been replicated, it
+says that there is no such file.
 
 ## Comparing topics
 

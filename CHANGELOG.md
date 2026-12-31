@@ -7,6 +7,17 @@ release may change behaviour.
 
 ## [Unreleased]
 
+- Added `forget-node NAME`. When a server is replaced under a new `--node-id`, or the
+  option is left out at a later `up`, the heartbeat file of the old name stays on both
+  filers and `check` reports `heartbeat_sources` without end. `forget-node NAME --yes`
+  removes that file. It first waits until new heartbeats of two other nodes have reached
+  both filers, so it refuses for a live node, while the link is cut and while a node is
+  down. Without `--yes` it changes nothing.
+  [Replacing a server](docs/operations.md#replacing-a-server).
+- `check` in text form and `status` name the heartbeat sources when there are not two, and
+  `up` prints a note when its data has heartbeats of two other names. The JSON and
+  Prometheus reports, the exit codes and the verdict of `status` are unchanged.
+
 - `repair` and `restore-missing` keep the metadata of a file: mode, TTL, `Seaweed-*`
   and `x-amz-meta-*` headers, object tags, storage class and `Cache-Control`,
   `Content-Disposition`, `Content-Encoding` and `Expires`. Before, they uploaded the

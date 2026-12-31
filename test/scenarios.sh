@@ -1,10 +1,10 @@
 #!/bin/bash
 # Failure scenarios for weedduet. Every number printed here was measured by this run.
-# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t12)
+# Usage: test/scenarios.sh [t01 t02 ...]   (default: all, t01 to t13)
 set -u
 cd "$(dirname "$0")/.." || exit 2
 # Check the whole selection before creating a sandbox or contacting the runtime.
-scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t11 t12 t10)
+scenarios=(t01 t02 t03 t04 t05 t06 t07 t08 t09 t11 t12 t13 t10)
 [ "$#" -gt 0 ] || set -- "${scenarios[@]}"
 for requested in "$@"; do
   found=0
@@ -389,6 +389,55 @@ t12() { echo "== t12 node B's server process dies and the runtime restarts it"
   t=$(wait_eq $B /t12/after-restart.txt from-a 120) && ok "A -> B resumed without an operator, ${t} ms after the write" ||
     { bad "A -> B stayed stopped after the server restart"; return 1; }
   wait_sync || { bad "replication after the restart"; return 1; }
+  check "check reports HEALTHY" $W check
+  check "verify says IDENTICAL" $W verify --wait 60
+}
+
+# sources URL: the node names of the heartbeat files on this filer
+sources() { curl -s -m 20 -H 'Accept: application/json' "$1/.weedduet/tick/?limit=100" | python3 -c '
+import json, sys
+print(*sorted(e["FullPath"].rsplit("/tick-", 1)[-1] for e in json.load(sys.stdin)["Entries"] or [] if "/tick-" in e["FullPath"]))'; }
+# refused TEXT COMMAND...: exit 1, this text in the output, and the same heartbeat files as before
+refused() {
+  local text=$1 before out rc; shift
+  before="$(sources $A) / $(sources $B)"
+  out=$("$@" 2>&1); rc=$?
+  if [ $rc = 1 ] && [[ "$out" = *"$text"* ]] && [ "$before" = "$(sources $A) / $(sources $B)" ]; then return 0; fi
+  bad "$* exit $rc, sources before $before, after $(sources $A) / $(sources $B)"; printf '%s\n' "$out" | sed 's/^/  | /'; return 1
+}
+# A name can be removed 60 s after its last heartbeat. Then `forget-node` without --yes only asks for --yes.
+wait_forgettable() {
+  for _ in $(seq 40); do $W forget-node "$1" 2>&1 | grep -q 'Run again with --yes' && return 0; sleep 3; done
+  bad "forget-node never offered to remove $1"; $W forget-node "$1"; return 1
+}
+
+t13() { echo "== t13 node B is replaced under a new --node-id, then gets its old name back"
+  local out rc
+  [ "$(sources $A)" = "a b" ] || { bad "sources before: $(sources $A)"; return 1; }
+  $W down --name "$RIG-b" >/dev/null && $CT volume rm "$RIG-b-data" >/dev/null || { bad "remove node B"; return 1; }
+  node_up b --node-id b2 && wait_http $B && wait_sync || { bad "start the new node B"; return 1; }
+  wait_forgettable b || return 1
+  out=$($W check); rc=$?
+  [ $rc = 1 ] && [[ "$out" = *"3 heartbeat sources: a, b (old, "*" s), b2."* ]] && ok "check names the old source: $(sed -n 2p <<< "$out")" ||
+    bad "check (exit $rc): $out"
+  [[ "$($W status)" = *"3 heartbeat sources: a, b (old, "*"HEALTHY" ]] && ok "status names it too" || bad "status: $($W status)"
+  refused "wrote a heartbeat" $W forget-node b2 --yes && ok "a live node is not removed"
+  partition || return 1; sleep 65
+  refused "reached both filers" $W forget-node b --yes --wait 12 &&
+    refused "wrote a heartbeat" $W forget-node a --yes && refused "wrote a heartbeat" $W forget-node b2 --yes &&
+    ok "with the link cut for 65 s, no name is removed: a, b and b2 are refused"
+  heal && wait_sync || { bad "reconnect"; return 1; }
+  out=$($W forget-node b --yes 2>&1); rc=$?
+  [ $rc = 0 ] && ok "$(tail -1 <<< "$out")" || { bad "forget-node (exit $rc): $out"; return 1; }
+  sleep 12
+  check "check reports HEALTHY 12 s later" $W check
+  $W down --name "$RIG-b" >/dev/null
+  # shellcheck disable=SC2046
+  out=$($W up $(node_opts b) 2>&1) && wait_http $B && wait_sync || { bad "rename node B: $out"; return 1; }
+  [[ "$out" = *"writes its heartbeat as b, and its data already has heartbeats of a, b2"* ]] && ok "up tells that the name of this node changed" || bad "up: $out"
+  wait_forgettable b2 || return 1
+  out=$($W forget-node b2 --yes 2>&1); rc=$?
+  [ $rc = 0 ] && [ "$(sources $A) / $(sources $B)" = "a b / a b" ] && ok "the second old name is removed on both filers" || bad "forget-node (exit $rc): $out"
   check "check reports HEALTHY" $W check
   check "verify says IDENTICAL" $W verify --wait 60
 }
