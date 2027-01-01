@@ -854,14 +854,19 @@ class UnitSettings(unittest.TestCase):
             self.assertFalse(list(Path(home).iterdir()))
 
 
-class LaunchSettings(unittest.TestCase):
+class InstalledClient(unittest.TestCase):
     def setUp(self):
-        # Operation locks must never use the operator's own home.
-        self.home = tempfile.TemporaryDirectory()
+        # Keep locks out of the operator's home. A checkout path may contain
+        # characters that cannot be embedded in the generated user unit.
+        self.home = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(self.home.cleanup)
+        self.installed = Path(self.home.name, "weedduet")
+        self.installed.write_bytes(CLI.read_bytes())
 
+
+class LaunchSettings(InstalledClient):
     def cli(self, *options):
-        return subprocess.run([sys.executable, str(CLI)] + list(options), timeout=5,
+        return subprocess.run([sys.executable, str(self.installed)] + list(options), timeout=5,
                               env=dict(os.environ, HOME=self.home.name),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
@@ -894,11 +899,20 @@ class LaunchSettings(unittest.TestCase):
             self.assertIn("--image-volume=ignore", second)
             self.assertNotIn("--image-volume=ignore", first)
             line, = [s for s in first.splitlines() if s.startswith("ExecStartPre=")]
+            self.assertIn(str(self.installed.resolve()), shlex.split(line.split("=", 1)[1]))
             self.assertEqual(shlex.split(line.split("=", 1)[1])[-4:],
                              ["quadlet-check", "--name", "weedduet", "--remove-stopped-sync"])
             self.assertIn("PodmanArgs=--entrypoint=/bin/sh\nExec=-c ", p.stdout)
             self.assertNotIn("\nEntrypoint=", p.stdout)
             self.assertFalse(target.exists())
+
+    def test_quadlet_rejects_a_hash_in_the_program_path_before_writing_units(self):
+        target = Path(self.home.name, "units")
+        self.installed = self.installed.rename(Path(self.home.name, "weedduet#1"))
+        p = self.cli("quadlet", "--peer", "b", "--out", str(target))
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("plain absolute paths", p.stderr)
+        self.assertFalse(target.exists())
 
     def test_unit_output_replaces_only_the_named_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -937,15 +951,11 @@ class LaunchSettings(unittest.TestCase):
             self.assertEqual(p.stdout, "")
 
 
-class SyncRecovery(unittest.TestCase):
+class SyncRecovery(InstalledClient):
     """The sync container shares the server's network namespace, which dies with the server."""
 
-    def setUp(self):
-        self.home = tempfile.TemporaryDirectory()
-        self.addCleanup(self.home.cleanup)
-
     def script(self, *opts):
-        p = subprocess.run([sys.executable, str(CLI), "up", "--runtime", "docker", "--peer", "b", "--node-id",
+        p = subprocess.run([sys.executable, str(self.installed), "up", "--runtime", "docker", "--peer", "b", "--node-id",
                             "offline-test", "--dry-run", *opts], timeout=5, env=dict(os.environ, HOME=self.home.name),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -969,7 +979,7 @@ class SyncRecovery(unittest.TestCase):
         ready = tool["sync_startup"]()
         self.assertTrue(self.script().startswith(ready))
         self.assertNotIn("$", ready)
-        preview = subprocess.run([sys.executable, str(CLI), "quadlet", "--peer", "b", "--dry-run"],
+        preview = subprocess.run([sys.executable, str(self.installed), "quadlet", "--peer", "b", "--dry-run"],
                                  env=dict(os.environ, HOME=self.home.name), timeout=5, check=True,
                                  stdout=subprocess.PIPE, universal_newlines=True)
         self.assertIn('Exec=-c "' + ready, preview.stdout)
@@ -1042,7 +1052,7 @@ printf %s "$state" > "$WORK/state"
     def test_up_stops_its_own_sync_and_quadlet_leaves_it_to_systemd(self):
         self.assertIn("kill -TERM 1", self.script())
         # An unescaped $ would be expanded by systemd. PartOf= already restarts this unit.
-        p = subprocess.run([sys.executable, str(CLI), "quadlet", "--peer", "b", "--dry-run"], timeout=5,
+        p = subprocess.run([sys.executable, str(self.installed), "quadlet", "--peer", "b", "--dry-run"], timeout=5,
                            env=dict(os.environ, HOME=self.home.name), stdout=subprocess.PIPE,
                            universal_newlines=True)
         self.assertEqual(p.returncode, 0)

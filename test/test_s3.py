@@ -38,12 +38,16 @@ class Policy(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
+        self.installed = self.folder / "weedduet"
+        self.installed.write_bytes(CLI.read_bytes())
         self.file = self.folder / "s3.json"
         self.file.touch(mode=0o600)
         self.file.write_text(json.dumps(sample()))
         self.flags = ["--s3-config", str(self.file), "--s3-access", "read-only"]
 
-    def run_cli(self, *opts, ok=True, cli=CLI):
+    def run_cli(self, *opts, ok=True, cli=None):
+        if cli is None:
+            cli = self.installed
         result = subprocess.run(
             [sys.executable, str(cli), *opts],
             capture_output=True,
@@ -167,10 +171,8 @@ class Policy(unittest.TestCase):
                 validate(str(self.file), "read-only")
 
     def test_preview_mounts_only_server_and_quadlet_binds_policy_digest(self):
-        cli = self.folder / "weedduet"
-        cli.write_bytes(CLI.read_bytes())
         for mode in ("up", "quadlet"):
-            out = self.run_cli(mode, "--peer", "b", "--dry-run", *self.flags, cli=cli)
+            out = self.run_cli(mode, "--peer", "b", "--dry-run", *self.flags)
             first, second = (
                 out.split("# weedduet-sync.container") if mode == "quadlet" else out.splitlines()
             )
@@ -179,7 +181,7 @@ class Policy(unittest.TestCase):
             self.assertIn("-s3.config=/etc/weedduet/s3.json", first)
             self.assertNotIn("s3.json", second)
             if mode == "quadlet":
-                self.assertIn(str(cli.resolve()) + " s3-check", first)
+                self.assertIn(str(self.installed.resolve()) + " s3-check", first)
                 self.assertIn("ExecStartPre=", first)
                 self.assertIn("ExecStartPost=", first)
                 self.assertIn(hashlib.sha256(self.file.read_bytes()).hexdigest(), first)

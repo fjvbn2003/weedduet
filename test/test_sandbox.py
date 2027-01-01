@@ -156,6 +156,39 @@ class SandboxTest(unittest.TestCase):
                         self.assertIn("stop", run.stderr)
         self.preserved()
 
+    def test_wait_forgettable_checks_the_node_and_preview_status_with_or_without_pipefail(self):
+        # Run the real polling loop. Offer b2 before b to catch a match on the shared prefix.
+        (self.root / "test/lib.sh").write_text(
+            """PASS=0; FAIL=0; CT=runtime; W=preview
+WORK=$HOME; RIG=local; IMG=image
+runtime() { echo mock; }
+rig_up() { :; }
+rig_down() { :; }
+sleep() { :; }
+bad() { FAIL=$((FAIL + 1)); }
+run_scenario() { if wait_forgettable b; then PASS=1; fi; }
+preview() {
+  if [[ $1 == version ]]; then return 0; fi
+  local node=b rc=$PREVIEW_STATUS
+  if [[ ! -s $LOG ]]; then node=b2; rc=1; fi
+  echo "$*" >> "$LOG"
+  echo "heartbeat file   on A   on B"
+  echo "Nothing changed. Run again with --yes to remove the heartbeat file of $node on both filers."
+  return "$rc"
+}
+"""
+        )
+        for flag in ("+o", "-o"):
+            for status in (1, 0, 2):
+                with self.subTest(pipefail=flag == "-o", status=status):
+                    self.log.write_text("")
+                    run = self.call(
+                        "bash", flag, "pipefail", "test/scenarios.sh", "t13", PREVIEW_STATUS=str(status)
+                    )
+                    self.assertEqual(run.returncode, 0 if status == 1 else 1, run.stdout + run.stderr)
+                    self.assertEqual(self.log.read_text().splitlines(), ["forget-node b"] * 2)
+        self.preserved()
+
     def test_failed_partition_prints_only_warning_counts_and_stays_failed(self):
         lib = self.root / "test/lib.sh"
         lib.write_text(

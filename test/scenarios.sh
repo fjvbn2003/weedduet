@@ -407,8 +407,19 @@ refused() {
 }
 # A name can be removed 60 s after its last heartbeat. Then `forget-node` without --yes only asks for --yes.
 wait_forgettable() {
-  for _ in $(seq 40); do $W forget-node "$1" 2>&1 | grep -q 'Run again with --yes' && return 0; sleep 3; done
-  bad "forget-node never offered to remove $1"; $W forget-node "$1"; return 1
+  local out rc expected
+  expected="Nothing changed. Run again with --yes to remove the heartbeat file of $1 on both filers."
+  for _ in $(seq 40); do
+    # Both a live heartbeat and a removal preview exit 1. Read the complete reply.
+    rc=0
+    out=$($W forget-node "$1" 2>&1) || rc=$?
+    if [ "$rc" != 1 ]; then
+      bad "unexpected forget-node $1 exit $rc"; return 1
+    fi
+    if [[ ${out##*$'\n'} == "$expected" ]]; then return 0; fi
+    sleep 3
+  done
+  bad "forget-node never offered to remove $1"; printf '%s\n' "$out"; return 1
 }
 
 t13() { echo "== t13 node B is replaced under a new --node-id, then gets its old name back"
